@@ -179,3 +179,47 @@ kbd{border-color:#60788b;background:#172a3b;color:#fff;box-shadow:inset 0 -1px 0
 .objective{top:170px}
 @media(max-width:800px){.extract-tracker{top:10px}.objective{top:170px}}
 @media(max-width:520px){.extract-tracker{top:8px;padding:9px 11px}.extract-main b{font-size:29px}.extract-tutorial{font-size:8px}.objective{top:170px;min-width:220px}}
+
+/* FLOWSTATE READABILITY PASS 01 */
+
+/* Remove the permanent tutorial wall from active gameplay. */
+.inrun-controls {
+    display: none !important;
+}
+
+/* The extraction tracker already communicates the active expedition objective. */
+#extract-tracker:not(.hidden) ~ .objective {
+    display: none !important;
+}
+
+/* Improve readability of the remaining HUD. */
+.hud-label {
+    color: #d0e0eb;
+}
+
+.hud-value {
+    text-shadow: 0 2px 5px #000, 0 0 14px rgba(160, 215, 255, .2);
+}
+
+.health,
+.weapon {
+    text-shadow: 0 2px 5px #000;
+}
+
+/* Give the extraction marker a stronger visual presence. */
+.extract-tracker {
+    background: rgba(8, 24, 34, .96);
+    border-color: #48d8ff;
+    box-shadow: 0 8px 36px rgba(0, 0, 0, .45), 0 0 24px rgba(72, 216, 255, .2);
+}
+
+.extract-main b {
+    font-size: 38px;
+}
+
+#extract-instruction {
+    font-size: 11px;
+    font-weight: bold;
+    color: #fff;
+}
+
