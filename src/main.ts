@@ -1,5 +1,6 @@
 ﻿import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { FEEL } from './config';
 import { formatCareerDistance, getDailySeed, loadCareer, recordLegacyRun, updateCareer, type CareerProfile } from './career';
 import { generateIndustrialExpedition, type IndustrialExpedition, type IndustrialShard } from './expedition';
@@ -70,7 +71,7 @@ app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 
 const canvas=$('#game') as HTMLCanvasElement;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.35;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.35;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x182630);scene.fog=new THREE.FogExp2(0x182630,.0035);
 const camera=new THREE.PerspectiveCamera(94,innerWidth/innerHeight,.08,260);camera.rotation.order='YXZ';scene.add(camera);
 const viewModel=new THREE.Group();camera.add(viewModel);viewModel.position.set(.34,-.3,-.62);
@@ -710,8 +711,10 @@ function movePlayer(dt:number){
  const reduced=($('#motion') as HTMLInputElement).checked;const roll=THREE.MathUtils.damp(camera.rotation.z,reduced?0:targetRoll,7,dt);
  const bob=!reduced&&grounded?Math.sin(walkPhase*2)*Math.min(.055,speed*.002):0;
  const crouch=sliding?-.28:0;
- camera.position.set(position.x,position.y+crouch+bob+landingKick,position.z);
- camera.rotation.set(pitch,yaw,roll,'YXZ');
+ if(!renderer.xr.isPresenting){
+  camera.position.set(position.x,position.y+crouch+bob+landingKick,position.z);
+  camera.rotation.set(pitch,yaw,roll,'YXZ');
+ }
  const targetFov=clamp(baseFov+(reduced?0:speed*FEEL.speedFovScale+(sprint&&grounded?1:0)+(grapple?2:0)),75,108);
  camera.fov=THREE.MathUtils.damp(camera.fov,targetFov,5,dt);camera.updateProjectionMatrix();
  viewModel.position.y=THREE.MathUtils.damp(viewModel.position.y,-.3+(sliding?-.1:0)+Math.sin(walkPhase*2)*Math.min(.025,speed*.0009)+landingKick*.5,10,dt);
@@ -734,14 +737,14 @@ function update(dt:number){
 }
 let last=0,acc=0,uiAccumulator=0;
 function frame(now:number){
- requestAnimationFrame(frame);const dt=Math.min(.05,(now-last)/1000||0);last=now;
+ const dt=Math.min(.05,(now-last)/1000||0);last=now;
  if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){
    if(hitstopRemaining>0)hitstopRemaining=Math.max(0,hitstopRemaining-dt);else{if(slowMotionRemaining>0)slowMotionRemaining=Math.max(0,slowMotionRemaining-dt);if(sectorClearDelay>0)sectorClearDelay=Math.max(0,sectorClearDelay-dt);const timeScale=slowMotionRemaining>0?FEEL.slowMotionScale:1;acc+=dt*timeScale;let n=0;while(acc>=1/120&&n<8){update(1/120);acc-=1/120;n++;}}
    uiAccumulator+=dt;if(uiAccumulator>=.1){uiAccumulator=0;const boss=enemies.find(e=>e.boss&&e.alive);if(boss){$('#bossbar').classList.remove('hidden');$('#bossfill').style.width=(100*boss.hp/boss.max)+'%';}else $('#bossbar').classList.add('hidden');updateObjective();hud();}
  }
  renderer.render(scene,camera);
 }
-requestAnimationFrame(frame);
+renderer.setAnimationLoop(frame);
 function aim(dx:number,dy:number){const sens=Number(($('#sens') as HTMLInputElement).value)||1;yaw-=dx*.0022*sens;pitch=clamp(pitch-dy*.0022*sens,-1.48,1.48);}
 canvas.addEventListener('click',()=>{if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){if(document.pointerLockElement!==canvas)canvas.requestPointerLock();}});
 document.addEventListener('pointerlockchange',()=>$('#hint').classList.toggle('hidden',document.pointerLockElement===canvas||!(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial')));
