@@ -42,7 +42,7 @@ function randomSource(seed: number): () => number {
 export function generateIndustrialExpedition(seed: string): IndustrialExpedition {
   const random = randomSource(hashSeed(seed));
   const centers = [4, -22, -48, -74];
-  const titles = ['ENTRY AIRLOCK', 'THE FOUNDRY', 'RELAY CHAMBER', 'EXTRACTION VAULT'];
+  const titles = ['ENTRY AIRLOCK', 'REACTOR HALL', 'RELAY CHAMBER', 'EXTRACTION VAULT'];
   const rooms = centers.map((centerZ, index): IndustrialRoom => {
     const variant = Math.floor(random() * 3);
     const cover: IndustrialCover[] = [];
