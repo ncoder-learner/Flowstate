@@ -659,7 +659,7 @@ function moveEnemy(p:THREE.Vector3,dx:number,dz:number,radius=.5,height=2.35){
  }
 }
 function findClearEnemySpawn(kind:Kind,requested:THREE.Vector3):THREE.Vector3{
- const drone=kind==='DRONE',radius=kind==='TANK'?.78:kind==='ANCHOR'?.72:.55,height=drone?1.25:kind==='TANK'?2.8:2.45;
+ const drone=kind==='DRONE',radius=drone?1.05:kind==='TANK'?1:kind==='ANCHOR'?.98:.86,height=drone?1.25:kind==='TANK'?3:2.8;
  let best:THREE.Vector3|null=null,bestScore=Infinity;
  for(let ring=0;ring<=8;ring++){
   const step=ring*.8;
@@ -691,7 +691,7 @@ function updateEnemies(dt:number){
    if(e.kind==='DRONE'){
      p.y=3+Math.sin(performance.now()*.001+e.root.id)*.8;
      const toward=d.clone().normalize(),strafe=new THREE.Vector3(-toward.z,0,toward.x);
-     if(dist>8){const drift=Math.sin(performance.now()*.0014+e.root.id);moveEnemy(p,(toward.x*.3+strafe.x*drift*.85)*e.speed*dt,(toward.z*.3+strafe.z*drift*.85)*e.speed*dt,.58,.9);}
+     if(dist>8){const drift=Math.sin(performance.now()*.0014+e.root.id);moveEnemy(p,(toward.x*.3+strafe.x*drift*.85)*e.speed*dt,(toward.z*.3+strafe.z*drift*.85)*e.speed*dt,1.05,1.25);}
      if(e.cool<0&&e.windup<=0&&dist<28){e.windup=.62;e.cool=3.8;const from=p.clone();from.y=p.y;addTracer(from,position.clone(),0xff315b,.62);note('DRONE CHARGING // BREAK LINE OF SIGHT');}
      if(e.windup>0){e.windup-=dt;if(e.windup<=0){const from=p.clone();from.y=p.y;launchEnemyProjectile(from,position.clone(),15,4);note('DRONE // ORB RELEASED');}}
    }else if(e.kind==='ANCHOR'){
@@ -706,10 +706,10 @@ function updateEnemies(dt:number){
        const approach=dist<7?.82:1;
        const speed=e.speed*(e.boss?1.3:1);
        const desired=toward.multiplyScalar(approach).addScaledVector(flank,flankBias);
-       moveEnemy(p,desired.x*speed*dt,desired.z*speed*dt,e.boss?.82:e.kind==='TANK'?.72:.48,e.boss?3.8:e.kind==='TANK'?2.8:2.45);
+       moveEnemy(p,desired.x*speed*dt,desired.z*speed*dt,e.boss?1.35:e.kind==='TANK'?1:.86,e.boss?4.5:e.kind==='TANK'?3:2.8);
      }
      if(dist<=2.8&&e.cool<0&&e.windup<=0){e.windup=e.kind==='TANK'?1.0:e.kind==='INTERCEPTOR'?.34:.52;e.cool=e.kind==='TANK'?3.1:2.45;addTracer(p.clone().add(new THREE.Vector3(0,1,0)),position.clone(),e.kind==='TANK'?0xff8b3d:0xff315b,e.windup);note(e.kind+' // ATTACK WINDUP â€” MOVE');}
-     if(e.windup>0){e.windup-=dt;if(e.windup<=0){const toward=position.clone().sub(p),gap=toward.length();if(gap<3.6){addTracer(p.clone().add(new THREE.Vector3(0,1,0)),position.clone(),0xff243f,.22);hurt(e.kind==='TANK'?12:e.kind==='INTERCEPTOR'?8:6);note(e.kind+' // STRIKE');}else{const lunge=toward.normalize().multiplyScalar(e.kind==='TANK'?2.2:4.2);moveEnemy(p,lunge.x,lunge.z,e.boss?.82:e.kind==='TANK'?.72:.48,e.boss?3.8:e.kind==='TANK'?2.8:2.45);note(e.kind+' // LUNGE MISSED');}}}
+     if(e.windup>0){e.windup-=dt;if(e.windup<=0){const toward=position.clone().sub(p),gap=toward.length();if(gap<3.6){addTracer(p.clone().add(new THREE.Vector3(0,1,0)),position.clone(),0xff243f,.22);hurt(e.kind==='TANK'?12:e.kind==='INTERCEPTOR'?8:6);note(e.kind+' // STRIKE');}else{const lunge=toward.normalize().multiplyScalar(e.kind==='TANK'?2.2:4.2);moveEnemy(p,lunge.x,lunge.z,e.boss?1.35:e.kind==='TANK'?1:.86,e.boss?4.5:e.kind==='TANK'?3:2.8);note(e.kind+' // LUNGE MISSED');}}}
    }else if(e.kind==='SNIPER'){
      if(e.cool<0&&dist<35&&e.windup<=0){const from=p.clone().add(new THREE.Vector3(0,1.5,0));e.windup=.72;e.cool=4.25;addTracer(from,position.clone(),0xff315b,.72);note('SNIPER LOCK // BREAK LINE OF SIGHT');}
      if(e.windup>0){e.windup-=dt;if(e.windup<=0){const from=p.clone().add(new THREE.Vector3(0,1.5,0));launchEnemyProjectile(from,position.clone(),29,6);note('SNIPER // ROUND FIRED');}}
