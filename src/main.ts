@@ -106,7 +106,24 @@ new GLTFLoader().load('/models/foundry.glb',(gltf)=>{
   console.error('[FLOWSTATE] Failed to load foundry.glb:',error);
 });
 const material=(c:number,r=.75,m=.15)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
-const floorMat=material(0x53616d,.88,.12),wallMat=material(0x71808c,.78,.18),darkMat=material(0x34424d,.72,.25);
+function makeSurfaceTexture(base:string,accent:string,repeat:number){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=512;const ctx=canvas.getContext('2d')!;
+ ctx.fillStyle=base;ctx.fillRect(0,0,512,512);
+ for(let i=0;i<18000;i++){const shade=Math.random()>.5?255:0;ctx.fillStyle=shade?'rgba(255,255,255,.035)':'rgba(0,0,0,.045)';const size=Math.random()*2+1;ctx.fillRect(Math.random()*512,Math.random()*512,size,size);}
+ ctx.strokeStyle='rgba(5,12,18,.42)';ctx.lineWidth=5;
+ for(let x=0;x<=512;x+=128){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,512);ctx.stroke();}
+ for(let y=0;y<=512;y+=128){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(512,y);ctx.stroke();}
+ ctx.strokeStyle='rgba(190,215,228,.18)';ctx.lineWidth=2;
+ for(let x=4;x<512;x+=128){ctx.beginPath();ctx.moveTo(x,5);ctx.lineTo(x,507);ctx.stroke();}
+ for(let y=4;y<512;y+=128){ctx.beginPath();ctx.moveTo(5,y);ctx.lineTo(507,y);ctx.stroke();}
+ ctx.fillStyle=accent;
+ for(let y=12;y<512;y+=128)for(let x=12;x<512;x+=128){ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();}
+ for(let i=0;i<90;i++){ctx.strokeStyle='rgba(210,225,235,.12)';ctx.lineWidth=Math.random()*1.5+.3;const x=Math.random()*512,y=Math.random()*512;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.random()*35,y+Math.random()*3-1.5);ctx.stroke();}
+ const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.repeat.set(repeat,repeat);texture.anisotropy=renderer.capabilities.getMaxAnisotropy();return texture;
+}
+const floorMat=material(0x9aa9b2,.82,.28),wallMat=material(0xb0bbc2,.68,.32),darkMat=material(0x647581,.58,.48);
+floorMat.map=makeSurfaceTexture('#687984','#91a5b2',7);wallMat.map=makeSurfaceTexture('#8798a3','#ff8a52',4);darkMat.map=makeSurfaceTexture('#293b49','#4bdcff',3);
+floorMat.needsUpdate=wallMat.needsUpdate=darkMat.needsUpdate=true;
 const orangeMat=new THREE.MeshStandardMaterial({color:0xff6b35,emissive:0x8b260b,emissiveIntensity:1.2});
 const blueMat=new THREE.MeshStandardMaterial({color:0x4e9acb,emissive:0x153b5b,emissiveIntensity:1.1});
 const box=new THREE.BoxGeometry(1,1,1),colliders:THREE.Box3[]=[];
