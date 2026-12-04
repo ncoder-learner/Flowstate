@@ -111,6 +111,31 @@ const orangeMat=new THREE.MeshStandardMaterial({color:0xff6b35,emissive:0x8b260b
 const blueMat=new THREE.MeshStandardMaterial({color:0x4e9acb,emissive:0x153b5b,emissiveIntensity:1.1});
 const box=new THREE.BoxGeometry(1,1,1),colliders:THREE.Box3[]=[];
 function block(x:number,y:number,z:number,sx:number,sy:number,sz:number,mat:THREE.Material,solid=true){const m=new THREE.Mesh(box,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=solid;m.receiveShadow=true;world.add(m);if(solid)colliders.push(new THREE.Box3().setFromObject(m));return m;}
+const trimMat=material(0x9aabb8,.38,.78),panelMat=material(0x263744,.52,.68),ventMat=material(0x101d27,.62,.5);
+const coolStrip=new THREE.MeshBasicMaterial({color:0x48dfff}),warmStrip=new THREE.MeshBasicMaterial({color:0xff783f}),warningStrip=new THREE.MeshBasicMaterial({color:0xffc45b});
+function artBox(x:number,y:number,z:number,sx:number,sy:number,sz:number,mat:THREE.Material){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;world.add(m);return m;}
+function artCylinder(x:number,y:number,z:number,r:number,length:number,mat:THREE.Material,axis:'x'|'y'|'z'='y'){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,length,12),mat);m.position.set(x,y,z);if(axis==='x')m.rotation.z=Math.PI/2;else if(axis==='z')m.rotation.x=Math.PI/2;m.castShadow=true;m.receiveShadow=true;world.add(m);return m;}
+function dressIndustrialSpace(width:number,depth:number,centerZ:number,ceilingY:number){
+ const halfW=width/2,halfD=depth/2,startZ=centerZ-halfD+3,endZ=centerZ+halfD-3;
+ for(const side of [-1,1]){const wallX=side*(halfW-.58);
+  for(let z=startZ;z<=endZ;z+=5.5){
+   artBox(wallX,4.65,z,.16,5.5,4.9,panelMat);artBox(wallX-side*.095,4.65,z,.045,5.25,.075,trimMat);
+   artBox(wallX-side*.105,7.25,z,.055,.08,4.65,side<0?coolStrip:warmStrip);
+   for(let v=-2;v<=2;v++)artBox(wallX-side*.13,4.25,z+v*.48,.035,.055,.32,ventMat);
+   artBox(wallX-side*.14,2.05,z,.045,.08,3.8,side<0?coolStrip:warmStrip);
+   artBox(wallX-side*.16,5.1,z+2.25,.16,7.5,.18,trimMat);artBox(wallX-side*.2,5.1,z-2.25,.16,7.5,.18,trimMat);
+   artCylinder(side*(halfW-1.05),8.05,z,.13,4.8,trimMat,'z');artCylinder(side*(halfW-1.42),8.05,z,.075,4.8,side<0?coolStrip:warmStrip,'z');
+  }
+  artCylinder(side*(halfW-1.05),8.7,centerZ,.22,depth-5,trimMat,'z');artCylinder(side*(halfW-1.05),8.25,centerZ,.11,depth-5,side<0?coolStrip:warmStrip,'z');
+ }
+ for(let z=startZ;z<=endZ;z+=7){artBox(0,ceilingY-.65,z,width-1.5,.34,.42,trimMat);artBox(0,ceilingY-.43,z,width-2.2,.055,.16,ventMat);
+  for(const side of [-1,1]){artBox(side*halfW*.34,ceilingY-1.1,z,.22,1.1,.24,panelMat);artBox(side*halfW*.34,ceilingY-.53,z,.28,.07,.3,side<0?coolStrip:warmStrip);}
+ }
+ for(let z=startZ;z<=endZ;z+=3.5){artBox(0,.025,z,width*.56,.035,.045,ventMat);artBox(-width*.31,.035,z,.055,.025,1.2,coolStrip);artBox(width*.31,.035,z,.055,.025,1.2,warmStrip);}
+ for(let z=startZ;z<=endZ;z+=8)for(const side of [-1,1]){artBox(side*width*.31,.035,z,4.4,.045,2.8,panelMat);for(let k=-3;k<=3;k++)artBox(side*width*.31+k*.48,.064,z,.035,.018,2.35,trimMat);artBox(side*width*.31,.075,z-1.2,3.9,.025,.045,side<0?coolStrip:warmStrip);}
+ for(const end of [-1,1]){const z=centerZ+end*(halfD-.62);for(const x of [-width*.32,0,width*.32]){artBox(x,4.4,z-end*.13,3.6,6.8,.2,panelMat);artBox(x,7.85,z-end*.25,3.35,.12,.12,warningStrip);for(let n=-2;n<=2;n++)artBox(x+n*.55,4.2,z-end*.25,.075,4.7,.1,trimMat);}}
+ for(let z=startZ+2;z<endZ;z+=13){artBox(0,ceilingY-1.65,z,5.2,.12,.42,ventMat);artBox(0,ceilingY-1.56,z,4.4,.045,.16,coolStrip);artBox(-width*.22,ceilingY-1.55,z,.8,.06,.22,warmStrip);artBox(width*.22,ceilingY-1.55,z,.8,.06,.22,warmStrip);}
+}
 function clear(g:THREE.Group){const disposed=new Set<THREE.Material>();for(const o of [...g.children]){g.remove(o);o.traverse(child=>{if(child instanceof THREE.Mesh){if(child.geometry!==box)child.geometry.dispose();const mats=Array.isArray(child.material)?child.material:[child.material];for(const mat of mats){if(!([floorMat,wallMat,darkMat,orangeMat,blueMat,gunDark,gunEdge,gunAccent,gunBlue,hitProxyMaterial] as THREE.Material[]).includes(mat)&&!disposed.has(mat)){mat.dispose();disposed.add(mat);}}}});}}
 let mode:Mode='menu',stage=1,score=0,kills=0,hp=100,maxHp=100,damageBoost=1,fireRateBoost=1,abilityRegen=8,combo=1,bestCombo=1,comboTime=0,distance=0,bestSpeed=0,hurtIFrames=0,dailyRun=false,dailyModifier=0,trainingRun=false,dailySession=false;
 const dailyContracts=['OVERCLOCK // DOUBLE ABILITY REGEN','HARD RESET // 35% MORE INCOMING DAMAGE Â· +40% SCORE','SCAVENGER // KILLS RESTORE AMMO'];
@@ -266,7 +291,7 @@ function buildArena(){clearPickups();hazardTimer=0;hazardHitCooldown=0;hazardCyc
    block(side*22,4,0,1,8,38,wallMat);
    for(let z=-18;z<=14;z+=8)block(side*25,3,z,.25,5,.25,orangeMat,false);
  }
- block(0,1.05,-5,5,2.1,1.4,darkMat);block(0,2.14,-5,4.8,.08,1.25,orangeMat,false);
+ dressIndustrialSpace(56,56,0,12);\n block(0,1.05,-5,5,2.1,1.4,darkMat);block(0,2.14,-5,4.8,.08,1.25,orangeMat,false);
  block(-6,1.3,-13,3,2.6,3,darkMat);block(6,1.3,-13,3,2.6,3,darkMat);
  block(0,.06,19,7,.12,7,orangeMat,false);block(0,5,-25,10,.5,.7,blueMat,false);
  // Launch pads reward routing through the outer lanes and feed directly into the air-movement loop.
@@ -378,7 +403,7 @@ function buildExpedition(seed:string){
  const layout=expeditionLayout;
  block(0,-.5,-35.5,30,1,112,floorMat);
  block(-15.2,5,-35.5,.8,11,112,wallMat);block(15.2,5,-35.5,.8,11,112,wallMat);
- block(0,5,20,30,11,.8,wallMat);block(0,5,-91,30,11,.8,wallMat);
+ block(0,5,20,30,11,.8,wallMat);block(0,5,-91,30,11,.8,wallMat);\n dressIndustrialSpace(30,112,-35.5,12);
  for(const z of [-9,-35,-61]){
    block(-10,5,z,10,10,.9,wallMat);block(10,5,z,10,10,.9,wallMat);
    block(0,10.2,z,10,.35,1.2,darkMat);
