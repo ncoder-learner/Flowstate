@@ -745,7 +745,7 @@ function updateEnemies(dt:number){
        const approach=dist<7?.82:1;
        const speed=e.speed*(e.boss?1.3:1);
        const desired=toward.multiplyScalar(approach).addScaledVector(flank,flankBias);
-       moveEnemy(p,desired.x*speed*dt,desired.z*speed*dt,e.kind==='TANK'?.72:.48,2.45*scaleForEnemy(e));
+       moveEnemy(p,desired.x*speed*dt,desired.z*speed*dt,e.kind==='TANK'?.72:.48,(e.kind==='TANK'?2.8:2.45));
      }
      if(dist<=2.8&&e.cool<0&&e.windup<=0){e.windup=e.kind==='TANK'?1.0:e.kind==='INTERCEPTOR'?.34:.52;e.cool=e.kind==='TANK'?3.1:2.45;addTracer(p.clone().add(new THREE.Vector3(0,1,0)),position.clone(),e.kind==='TANK'?0xff8b3d:0xff315b,e.windup);note(e.kind+' // ATTACK WINDUP â€” MOVE');}
      if(e.windup>0){e.windup-=dt;if(e.windup<=0){const toward=position.clone().sub(p),gap=toward.length();if(gap<3.6){addTracer(p.clone().add(new THREE.Vector3(0,1,0)),position.clone(),0xff243f,.22);hurt(e.kind==='TANK'?12:e.kind==='INTERCEPTOR'?8:6);note(e.kind+' // STRIKE');}else{const lunge=toward.normalize().multiplyScalar(e.kind==='TANK'?2.2:4.2);moveEnemy(p,lunge.x,lunge.z,e.kind==='TANK'?.72:.48,2.45);note(e.kind+' // LUNGE MISSED');}}}
