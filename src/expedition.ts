@@ -76,9 +76,9 @@ export function generateIndustrialExpedition(seed: string): IndustrialExpedition
       });
     }
 
-    if (index > 0) {
+    if (index >= 0) {
       const candidates: IndustrialHostile['kind'][] = ['RUNNER', 'RUNNER', 'SNIPER', 'DRONE', 'INTERCEPTOR', 'TANK', 'ANCHOR'];
-      const count = index === 3 ? 4 : 2 + index;
+      const count = 3 + index;
       for (let enemy = 0; enemy < count; enemy++) {
         const anchor=index===3&&enemy===0;
         hostiles.push({
