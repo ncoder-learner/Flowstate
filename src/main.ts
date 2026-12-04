@@ -286,6 +286,20 @@ function spawn(kind:Kind,p:THREE.Vector3,boss=false){
      add(new THREE.BoxGeometry(.16,.16,.7),glowMat,0,1.04,-.24);
    }
    if(kind==='INTERCEPTOR'){add(new THREE.BoxGeometry(1.2,.12,.3),dark,0,1.25,.08);add(new THREE.BoxGeometry(.12,.4,.12),glowMat,0,.95,-.25);}
+   // Layered mechanical silhouette: shoulder shells, exposed joints, chest reactor, backpack and armored shins.
+   const chestPlate=add(new THREE.BoxGeometry(wide*scale*.92,.34*scale,.12*scale),trimMat,0,1.12*scale,-.235*scale);chestPlate.rotation.x=-.08;
+   const reactorPlate=add(new THREE.BoxGeometry(.22*scale,.28*scale,.055*scale),glowMat,0,1.13*scale,-.31*scale);
+   for(const side of [-1,1]){
+    const shoulder=add(new THREE.SphereGeometry(.27*scale,12,8),armor,side*.47*scale,1.32*scale,-.015);shoulder.scale.set(1,.72,1.12);
+    add(new THREE.SphereGeometry(.105*scale,10,8),dark,side*.47*scale,.91*scale,-.01);
+    const shin=add(new THREE.BoxGeometry(.22*scale,.42*scale,.3*scale),armor,side*.2*scale,.22*scale,-.025);
+    shin.rotation.x=-.06;add(new THREE.BoxGeometry(.24*scale,.1*scale,.34*scale),trimMat,side*.2*scale,.075*scale,-.06);
+    add(new THREE.CylinderGeometry(.035*scale,.035*scale,.46*scale,8),glowMat,side*.32*scale,1.03*scale,.12*scale);
+    add(new THREE.BoxGeometry(.08*scale,.2*scale,.12*scale),trimMat,side*.55*scale,1.03*scale,.03);
+   }
+   const pack=add(new THREE.BoxGeometry(.42*scale,.62*scale,.22*scale),dark,0,1.08*scale,.28*scale);
+   for(let vent=0;vent<4;vent++)add(new THREE.BoxGeometry(.3*scale,.035*scale,.035*scale),trimMat,0,(.88+vent*.12)*scale,.405*scale);
+   for(let plate=0;plate<3;plate++)add(new THREE.BoxGeometry(.3*scale,.045*scale,.025*scale),glowMat,0,(1.02+plate*.1)*scale,-.305*scale);
  }
  const coreY=kind==='DRONE'?0:kind==='ANCHOR'?1.05:1.58*scale,coreZ=kind==='DRONE'?-1.58:kind==='ANCHOR'?-0.7:-1.18*scale;const core=add(new THREE.SphereGeometry(.24,14,10),new THREE.MeshBasicMaterial({color:0xffe08a}),0,coreY,coreZ);core.scale.setScalar(kind==='DRONE'?1.12:1);const weakpointRing=add(new THREE.TorusGeometry(.34,.045,6,18),new THREE.MeshBasicMaterial({color:0xff7138}),0,coreY,coreZ);weakpointRing.scale.setScalar(kind==='DRONE'?1.12:1);
  const hitProxy=new THREE.Mesh(new THREE.SphereGeometry(kind==='TANK'?1.28:kind==='DRONE'?1.3:kind==='ANCHOR'?1.35:kind==='INTERCEPTOR'?1.08:.98,12,10),hitProxyMaterial);hitProxy.position.set(0,kind==='DRONE'?0:kind==='ANCHOR'?1.02:.94*scale,0);hitProxy.userData.hitTarget=true;g.add(hitProxy);
