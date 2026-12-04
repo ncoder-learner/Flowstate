@@ -394,7 +394,7 @@ function buildArena(){clearPickups();hazardTimer=0;hazardHitCooldown=0;hazardCyc
  const coreMesh=new THREE.Mesh(new THREE.CylinderGeometry(.65,.9,4.8,10),darkMat);coreMesh.position.y=2.4;reactor.add(coreMesh);
  for(const y of [1.1,2.4,3.7]){const ring=new THREE.Mesh(new THREE.TorusGeometry(1.05,.09,8,24),orangeMat);ring.rotation.x=Math.PI/2;ring.position.y=y;reactor.add(ring);}
  const reactorLight=new THREE.PointLight(0xff642e,16,24);reactorLight.position.set(0,3,-23);scene.add(reactorLight);arenaLights.push(reactorLight);
- position.set(0,1.7,17);lastSafePosition.copy(position);velocity.set(0,0,0);airJumps=1;pulseCooldown=0;yaw=0;pitch=0;playerRig.position.set(position.x,position.y-1.7,position.z);playerRig.rotation.set(0,0,0);camera.position.set(0,1.7,0);camera.rotation.set(pitch,yaw,0,'YXZ');hp=Math.min(maxHp,hp);grounded=true;sliding=false;grapple=null;grappleCD=0;wallrun=0;coyote=.12;
+ position.set(0,1.7,17);lastSafePosition.copy(position);velocity.set(0,0,0);airJumps=1;pulseCooldown=0;yaw=0;pitch=0;playerRig.position.set(position.x,position.y-1.7,position.z);playerRig.rotation.set(0,0,0);camera.position.set(0,renderer.xr.isPresenting?0:1.7,0);camera.rotation.set(pitch,yaw,0,'YXZ');hp=Math.min(maxHp,hp);grounded=true;sliding=false;grapple=null;grappleCD=0;wallrun=0;coyote=.12;
  if(mode!=='training'){
    const count=stage===1?3:stage%5===0?5:stage>=13?7:stage>=9?6:stage%3===0?5:4;
    const types:Kind[]=['RUNNER','RUNNER','SNIPER','DRONE','TANK','INTERCEPTOR'];
@@ -493,7 +493,7 @@ function buildExpedition(seed:string){
  const column=new THREE.Mesh(new THREE.CylinderGeometry(.12,.32,5.8,10),new THREE.MeshBasicMaterial({color:0x48d8ff,transparent:true,opacity:.42}));column.position.y=3;beacon.add(column);
  world.add(beacon);
  const extractionLight=new THREE.PointLight(0x48d8ff,24,20);extractionLight.position.set(0,3,layout.extraction.z);scene.add(extractionLight);arenaLights.push(extractionLight);
- position.set(0,1.7,14);lastSafePosition.copy(position);fallStartY=position.y;velocity.set(0,0,0);airJumps=1;pulseCooldown=0;yaw=0;pitch=0;playerRig.position.set(position.x,position.y-1.7,position.z);playerRig.rotation.set(0,0,0);camera.position.set(0,1.7,0);camera.rotation.set(pitch,yaw,0,'YXZ');echoSamples.push({t:0,x:position.x,y:position.y,z:position.z,yaw,pitch});
+ position.set(0,1.7,14);lastSafePosition.copy(position);fallStartY=position.y;velocity.set(0,0,0);airJumps=1;pulseCooldown=0;yaw=0;pitch=0;playerRig.position.set(position.x,position.y-1.7,position.z);playerRig.rotation.set(0,0,0);camera.position.set(0,renderer.xr.isPresenting?0:1.7,0);camera.rotation.set(pitch,yaw,0,'YXZ');echoSamples.push({t:0,x:position.x,y:position.y,z:position.z,yaw,pitch});
  hp=maxHp;grounded=true;wasGrounded=true;sliding=false;grapple=null;grappleCD=0;wallrun=0;coyote=.12;extracting=false;extractionProgress=0;
  for(const h of layout.rooms[0].hostiles)spawnAtClearPoint(h.kind,new THREE.Vector3(h.x,h.kind==='DRONE'?3:0,h.z));activatedRooms=new Set<number>([0]);
  $('#bossbar').classList.add('hidden');hud();updateObjective();
