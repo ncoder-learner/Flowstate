@@ -662,7 +662,6 @@ function findClearEnemySpawn(kind:Kind,requested:THREE.Vector3):THREE.Vector3{
  const drone=kind==='DRONE',radius=drone?1.05:kind==='TANK'?1:kind==='ANCHOR'?.98:.86,height=drone?1.25:kind==='TANK'?3:2.8;
  let best:THREE.Vector3|null=null,bestScore=Infinity;
  for(let ring=0;ring<=8;ring++){
-  const step=ring*.8;
   for(let xi=-ring;xi<=ring;xi++)for(let zi=-ring;zi<=ring;zi++){
    if(ring>0&&Math.abs(xi)!==ring&&Math.abs(zi)!==ring)continue;
    const x=clamp(requested.x+xi*.8,-13.7,13.7),z=clamp(requested.z+zi*.8,-89.5,18.5),y=drone?3:0;
@@ -675,10 +674,11 @@ function findClearEnemySpawn(kind:Kind,requested:THREE.Vector3):THREE.Vector3{
   }
   if(best&&bestScore<1.5)break;
  }
- return best||new THREE.Vector3(clamp(requested.x,-13.7,13.7),drone?3:0,clamp(requested.z,-89.5,18.5));
+ return best;
 }
 function spawnAtClearPoint(kind:Kind,requested:THREE.Vector3,boss=false){
  const safe=findClearEnemySpawn(kind,requested);
+ if(!safe){note('SECURITY SPAWN BLOCKED // CLEAR SPACE');return;}
  spawn(kind,safe,boss);
 }
 function updateEnemies(dt:number){
