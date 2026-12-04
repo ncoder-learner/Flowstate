@@ -130,9 +130,13 @@ const box=new THREE.BoxGeometry(1,1,1),colliders:THREE.Box3[]=[];
 function block(x:number,y:number,z:number,sx:number,sy:number,sz:number,mat:THREE.Material,solid=true){const m=new THREE.Mesh(box,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=solid;m.receiveShadow=true;world.add(m);if(solid)colliders.push(new THREE.Box3().setFromObject(m));return m;}
 const trimMat=material(0x9aabb8,.38,.78),panelMat=material(0x263744,.52,.68),ventMat=material(0x101d27,.62,.5);
 const coolStrip=new THREE.MeshBasicMaterial({color:0x48dfff}),warmStrip=new THREE.MeshBasicMaterial({color:0xff783f}),warningStrip=new THREE.MeshBasicMaterial({color:0xffc45b});
-function artBox(x:number,y:number,z:number,sx:number,sy:number,sz:number,mat:THREE.Material){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;world.add(m);return m;}
-function artCylinder(x:number,y:number,z:number,r:number,length:number,mat:THREE.Material,axis:'x'|'y'|'z'='y'){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,length,12),mat);m.position.set(x,y,z);if(axis==='x')m.rotation.z=Math.PI/2;else if(axis==='z')m.rotation.x=Math.PI/2;m.castShadow=true;m.receiveShadow=true;world.add(m);return m;}
+type ArtBoxInstance={x:number;y:number;z:number;sx:number;sy:number;sz:number;mat:THREE.Material};
+type ArtPipeInstance={x:number;y:number;z:number;r:number;length:number;mat:THREE.Material;axis:'x'|'y'|'z'};
+let activeArtBoxes:ArtBoxInstance[]=[],activeArtPipes:ArtPipeInstance[]=[];
+function artBox(x:number,y:number,z:number,sx:number,sy:number,sz:number,mat:THREE.Material){activeArtBoxes.push({x,y,z,sx,sy,sz,mat});}
+function artCylinder(x:number,y:number,z:number,r:number,length:number,mat:THREE.Material,axis:'x'|'y'|'z'='y'){activeArtPipes.push({x,y,z,r,length,mat,axis});}
 function dressIndustrialSpace(width:number,depth:number,centerZ:number,ceilingY:number){
+ activeArtBoxes=[];activeArtPipes=[];
  const halfW=width/2,halfD=depth/2,startZ=centerZ-halfD+3,endZ=centerZ+halfD-3;
  for(const side of [-1,1]){const wallX=side*(halfW-.58);
   for(let z=startZ;z<=endZ;z+=5.5){
@@ -152,6 +156,11 @@ function dressIndustrialSpace(width:number,depth:number,centerZ:number,ceilingY:
  for(let z=startZ;z<=endZ;z+=8)for(const side of [-1,1]){artBox(side*width*.31,.035,z,4.4,.045,2.8,panelMat);for(let k=-3;k<=3;k++)artBox(side*width*.31+k*.48,.064,z,.035,.018,2.35,trimMat);artBox(side*width*.31,.075,z-1.2,3.9,.025,.045,side<0?coolStrip:warmStrip);}
  for(const end of [-1,1]){const z=centerZ+end*(halfD-.62);for(const x of [-width*.32,0,width*.32]){artBox(x,4.4,z-end*.13,3.6,6.8,.2,panelMat);artBox(x,7.85,z-end*.25,3.35,.12,.12,warningStrip);for(let n=-2;n<=2;n++)artBox(x+n*.55,4.2,z-end*.25,.075,4.7,.1,trimMat);}}
  for(let z=startZ+2;z<endZ;z+=13){artBox(0,ceilingY-1.65,z,5.2,.12,.42,ventMat);artBox(0,ceilingY-1.56,z,4.4,.045,.16,coolStrip);artBox(-width*.22,ceilingY-1.55,z,.8,.06,.22,warmStrip);artBox(width*.22,ceilingY-1.55,z,.8,.06,.22,warmStrip);}
+ const boxGroups=new Map<THREE.Material,ArtBoxInstance[]>();for(const item of activeArtBoxes){const list=boxGroups.get(item.mat)||[];list.push(item);boxGroups.set(item.mat,list);}
+ const dummy=new THREE.Object3D();for(const [mat,items] of boxGroups){const mesh=new THREE.InstancedMesh(box,mat,items.length);items.forEach((item,index)=>{dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(0,0,0);dummy.scale.set(item.sx,item.sy,item.sz);dummy.updateMatrix();mesh.setMatrixAt(index,dummy.matrix);});mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);}
+ const pipeGroups=new Map<THREE.Material,ArtPipeInstance[]>();for(const item of activeArtPipes){const list=pipeGroups.get(item.mat)||[];list.push(item);pipeGroups.set(item.mat,list);}
+ const pipeGeo=new THREE.CylinderGeometry(1,1,1,12);for(const [mat,items] of pipeGroups){const mesh=new THREE.InstancedMesh(pipeGeo,mat,items.length);items.forEach((item,index)=>{dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(item.axis==='z'?Math.PI/2:0,0,item.axis==='x'?Math.PI/2:0);dummy.scale.set(item.r,item.length,item.r);dummy.updateMatrix();mesh.setMatrixAt(index,dummy.matrix);});mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);}
+ activeArtBoxes=[];activeArtPipes=[];
 }
 function clear(g:THREE.Group){const disposed=new Set<THREE.Material>();for(const o of [...g.children]){g.remove(o);o.traverse(child=>{if(child instanceof THREE.Mesh){if(child.geometry!==box)child.geometry.dispose();const mats=Array.isArray(child.material)?child.material:[child.material];for(const mat of mats){if(!([floorMat,wallMat,darkMat,orangeMat,blueMat,gunDark,gunEdge,gunAccent,gunBlue,hitProxyMaterial] as THREE.Material[]).includes(mat)&&!disposed.has(mat)){mat.dispose();disposed.add(mat);}}}});}}
 let mode:Mode='menu',stage=1,score=0,kills=0,hp=100,maxHp=100,damageBoost=1,fireRateBoost=1,abilityRegen=8,combo=1,bestCombo=1,comboTime=0,distance=0,bestSpeed=0,hurtIFrames=0,dailyRun=false,dailyModifier=0,trainingRun=false,dailySession=false;
