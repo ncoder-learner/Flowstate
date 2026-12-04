@@ -95,7 +95,7 @@ export function generateIndustrialExpedition(seed: string): IndustrialExpedition
   return {
     seed,
     rooms,
-    extraction: { x: 0, z: -85 },
-    bounds: { minZ: -91, maxZ: 20, halfWidth: 14 },
+    extraction: { x: 0, z: -95 },
+    bounds: { minZ: -101, maxZ: 20, halfWidth: 14 },
   };
 }
