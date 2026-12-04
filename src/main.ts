@@ -72,7 +72,10 @@ app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 const canvas=$('#game') as HTMLCanvasElement;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.35;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-const scene=new THREE.Scene();scene.background=new THREE.Color(0x182630);scene.fog=new THREE.FogExp2(0x182630,.0035);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x182630);scene.fog=new THREE.FogExp2(0x182630,.0022);
+scene.environment=null;
+const fillLight=new THREE.HemisphereLight(0xb9d9ef,0x26313a,1.15);scene.add(fillLight);
+const rimLight=new THREE.DirectionalLight(0x8ccfff,.72);rimLight.position.set(-18,16,22);scene.add(rimLight);
 const camera=new THREE.PerspectiveCamera(94,innerWidth/innerHeight,.08,260);camera.rotation.order='YXZ';scene.add(camera);
 const viewModel=new THREE.Group();camera.add(viewModel);viewModel.position.set(.34,-.3,-.62);
 const gunDark=new THREE.MeshStandardMaterial({color:0x18232d,roughness:.38,metalness:.72}),gunEdge=new THREE.MeshStandardMaterial({color:0x60717d,roughness:.32,metalness:.8}),gunAccent=new THREE.MeshStandardMaterial({color:0xff6b35,emissive:0x8b260b,emissiveIntensity:1.2}),gunBlue=new THREE.MeshStandardMaterial({color:0x4e9acb,emissive:0x153b5b,emissiveIntensity:1.1});
@@ -85,7 +88,7 @@ const breachBarrels=[-1,1].map(side=>{const m=new THREE.Mesh(new THREE.CylinderG
 const railCoil=new THREE.Mesh(new THREE.CylinderGeometry(.085,.085,.34,12),gunBlue);railCoil.rotation.x=Math.PI/2;railCoil.position.set(.075,.105,-.28);viewModel.add(railCoil);
 const railSight=new THREE.Mesh(new THREE.BoxGeometry(.07,.1,.26),gunAccent);railSight.position.set(-.06,.12,-.26);viewModel.add(railSight);
 
-scene.add(new THREE.HemisphereLight(0xe4f3ff,0x596879,2.2));const sun=new THREE.DirectionalLight(0xf2f8ff,2.4);sun.position.set(8,22,7);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-32;sun.shadow.camera.right=32;sun.shadow.camera.top=32;sun.shadow.camera.bottom=-32;sun.shadow.bias=-.00025;scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xe4f3ff,0x596879,2.2));const sun=new THREE.DirectionalLight(0xf2f8ff,2.4);sun.position.set(8,22,7);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.radius=4;sun.shadow.camera.left=-32;sun.shadow.camera.right=32;sun.shadow.camera.top=32;sun.shadow.camera.bottom=-32;sun.shadow.bias=-.00025;scene.add(sun);
 const glow=new THREE.PointLight(0xff642e,22,32);glow.position.set(0,5,0);scene.add(glow);
 const world=new THREE.Group(),foes=new THREE.Group();scene.add(world,foes);
 
