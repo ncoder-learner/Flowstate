@@ -447,6 +447,38 @@ function buildExpedition(seed:string){
  block(-15.2,5,-35.5,.8,11,112,wallMat);block(15.2,5,-35.5,.8,11,112,wallMat);
  block(0,5,20,30,11,.8,wallMat);block(0,5,-91,30,11,.8,wallMat);
  dressIndustrialSpace(30,112,-35.5,12);
+ // Foundry containment: close the oversized side bypasses and turn the structure into the room's focal installation.
+ // The collision walls sit tight to the imported building footprint, so the player must enter through the main approach.
+ block(-6.65,5,-22,.55,10,20,wallMat);block(6.65,5,-22,.55,10,20,wallMat);
+ // Heavy exterior buttresses and a framed blast-door approach around the imported Foundry asset.
+ for(const side of [-1,1]){
+  block(side*7.15,5.1,-22, .42,10.2,22,darkMat);
+  block(side*7.15,9.9,-22,.62,.22,22,orangeMat,false);
+  block(side*7.15,5.2,-22,.12,8.8,21,side<0?blueMat:orangeMat,false);
+  for(const z of [-30,-26,-18,-14]){
+   block(side*7.6,5.1,z,1.25,10.2,.9,darkMat);
+   block(side*7.6,10.35,z,1.5,.18,.22,orangeMat,false);
+  }
+  // Tall exhaust stacks and service pipes rise above the roofline.
+  for(const x of [8.4,10.2]){
+   const pipe=new THREE.Mesh(new THREE.CylinderGeometry(.32,.42,11,12),trimMat);pipe.position.set(side*x,5.5,-22);pipe.castShadow=true;pipe.receiveShadow=true;world.add(pipe);
+   const cap=new THREE.Mesh(new THREE.TorusGeometry(.38,.09,8,16),warmStrip);cap.position.set(side*x,11,-22);world.add(cap);
+  }
+ }
+ // Oversized hangar portal and illuminated threshold make the entrance unmistakable.
+ block(0,10.1,-11.4,14.2,.5,.65,darkMat);
+ block(-6.8,5.2,-11.4,.6,10.4,.7,darkMat);block(6.8,5.2,-11.4,.6,10.4,.7,darkMat);
+ block(0,10.45,-11.4,12.8,.12,.14,warningStrip,false);
+ block(0,.08,-11.4,12.4,.08,1.6,coolStrip,false);
+ for(let x=-5.4;x<=5.4;x+=1.8)block(x,.14,-11.4,.08,.12,1.1,trimMat,false);
+ for(const z of [-29,-25,-19,-15]){
+  block(0,9.7,z,11.8,.22,.3,trimMat);
+  block(0,9.85,z,10.5,.06,.08,z===-22?coolStrip:warmStrip,false);
+ }
+ for(const side of [-1,1]){
+  block(side*11.8,4.4,-22,2.6,8.8,1.2,darkMat);
+  for(let n=0;n<5;n++)block(side*11.8,1.2+n*1.55,-22,2.1,.08,.18,trimMat,false);
+ }
  for(const z of [-9,-35,-61]){
    block(-10,5,z,10,10,.9,wallMat);block(10,5,z,10,10,.9,wallMat);
    block(0,10.2,z,10,.35,1.2,darkMat);
