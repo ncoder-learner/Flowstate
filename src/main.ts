@@ -75,7 +75,7 @@ app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 
 const canvas=$('#game') as HTMLCanvasElement;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.35;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer,{optionalFeatures:['dom-overlay'],domOverlay:{root:document.body}}));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.35;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x182630);scene.fog=new THREE.FogExp2(0x182630,.0022);
 scene.environment=null;
 const fillLight=new THREE.HemisphereLight(0xb9d9ef,0x26313a,1.15);scene.add(fillLight);
@@ -856,7 +856,7 @@ function frame(now:number){
 }
 renderer.setAnimationLoop(frame);
 function aim(dx:number,dy:number){const sens=Number(($('#sens') as HTMLInputElement).value)||1;yaw-=dx*.0022*sens;pitch=clamp(pitch-dy*.0022*sens,-1.48,1.48);}
-function updateVRControls(dt:number){vrMoveX=0;vrMoveY=0;if(!renderer.xr.isPresenting)return;const session=renderer.xr.getSession();for(const source of session?.inputSources??[]){const pad=source.gamepad;if(!pad)continue;const x=pad.axes[0]||0,y=pad.axes[1]||0;if(source.handedness==='left'){vrMoveX=Math.abs(x)>.16?x:0;vrMoveY=Math.abs(y)>.16?y:0;}else if(source.handedness==='right'&&Math.abs(x)>.68&&vrTurnCooldown<=0){playerRig.rotation.y-=Math.sign(x)*Math.PI/6;vrTurnCooldown=.28;}}vrTurnCooldown=Math.max(0,vrTurnCooldown-dt);}
+function updateVRControls(dt:number){vrMoveX=0;vrMoveY=0;if(!renderer.xr.isPresenting)return;const session=renderer.xr.getSession();for(const source of session?.inputSources??[]){const pad=source.gamepad;if(!pad)continue;const axes=pad.axes,primary=Math.abs(axes[0]||0)+Math.abs(axes[1]||0)>.02?0:2,x=axes[primary]||0,y=axes[primary+1]||0;if(source.handedness==='left'){vrMoveX=Math.abs(x)>.16?x:0;vrMoveY=Math.abs(y)>.16?y:0;}else if(source.handedness==='right'&&Math.abs(x)>.68&&vrTurnCooldown<=0){playerRig.rotation.y-=Math.sign(x)*Math.PI/6;vrTurnCooldown=.28;}}vrTurnCooldown=Math.max(0,vrTurnCooldown-dt);}
 canvas.addEventListener('click',()=>{if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){if(document.pointerLockElement!==canvas)canvas.requestPointerLock();}});
 document.addEventListener('pointerlockchange',()=>$('#hint').classList.toggle('hidden',document.pointerLockElement===canvas||!(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial')));
 document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas)aim(e.movementX,e.movementY);});
