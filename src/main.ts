@@ -2,7 +2,7 @@
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { FEEL } from './config';
 import { formatCareerDistance, getDailySeed, loadCareer, recordLegacyRun, updateCareer, type CareerProfile } from './career';
-import { generateIndustrialExpedition, type IndustrialExpedition, type IndustrialShard } from './expedition';
+import { generateIndustrialExpedition, type IndustrialExpedition, type IndustrialRoom, type IndustrialShard } from './expedition';
 import { ECHO_MAX_SAMPLES, ECHO_SAMPLE_INTERVAL, loadEcho, sampleEcho, saveEcho, type EchoRecording, type EchoSample } from './echo';
 import { getTrialMedal, loadTrialBest, loadTrialSplits, saveTrialSplits, saveTrialTime, TRIAL_CHECKPOINTS, TRIAL_FINISH_Z } from './trials';
 import './style.css';
@@ -665,7 +665,7 @@ function moveEnemy(p:THREE.Vector3,dx:number,dz:number,radius=.5,height=2.35){
   if(!enemyBlocked(p.x,nz,p.y,radius,height))p.z=nz;
  }
 }
-function findClearEnemySpawn(kind:Kind,requested:THREE.Vector3):THREE.Vector3{
+function findClearEnemySpawn(kind:Kind,requested:THREE.Vector3):THREE.Vector3|null{
  const drone=kind==='DRONE',radius=drone?1.05:kind==='TANK'?1:kind==='ANCHOR'?.98:.86,height=drone?1.25:kind==='TANK'?3:2.8;
  let best:THREE.Vector3|null=null,bestScore=Infinity;
  for(let ring=0;ring<=8;ring++){
