@@ -466,14 +466,14 @@ function buildExpedition(seed:string){
  colliders.length=0;clear(world);clear(foes);enemies=[];
  expeditionLayout=generateIndustrialExpedition(seed);activatedRooms=new Set<number>([0]);
  const layout=expeditionLayout;
- block(0,-.5,-35.5,30,1,112,floorMat);
- block(-15.2,5.5,-35.5,.8,12,112,wallMat);block(15.2,5.5,-35.5,.8,12,112,wallMat);
- block(0,5.5,20,30,12,.8,wallMat);block(0,5.5,-91,30,12,.8,wallMat);
+ block(0,-.5,-40,30,1,120,floorMat);
+ block(-15.2,5.5,-40,.8,12,120,wallMat);block(15.2,5.5,-40,.8,12,120,wallMat);
+ block(0,5.5,20,30,12,.8,wallMat);block(0,5.5,-100,30,12,.8,wallMat);
  // A continuous roof seals the playable facility so the player never sees an exterior void.
- block(0,11.85,-35.5,30,.7,112,darkMat);
- dressIndustrialSpace(30,112,-35.5,12);
+ block(0,11.85,-40,30,.7,120,darkMat);
+ dressIndustrialSpace(30,120,-40,12);
  // The Foundry asset and its oversized surrounding structure are removed. Keep this route open and readable.
- for(const z of [-9,-35,-61]){block(-10,5,z,10,10,.9,wallMat);block(10,5,z,10,10,.9,wallMat);block(0,10.2,z,10,.35,1.2,darkMat);addExpeditionDoor(Math.max(0,Math.round((-z-9)/26)),z);}
+ for(const z of [-9,-35,-61,-87]){block(-10,5,z,10,10,.9,wallMat);block(10,5,z,10,10,.9,wallMat);block(0,10.2,z,10,.35,1.2,darkMat);addExpeditionDoor(Math.max(0,Math.round((-z-9)/26)),z);}
  for(const room of layout.rooms){
    block(0,10.7,room.centerZ,29,.35,room.depth,darkMat);
    block(0,10.92,room.centerZ,26,.07,.12,room.variant===1?blueMat:orangeMat,false);
