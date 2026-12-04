@@ -272,7 +272,14 @@ function spawn(kind:Kind,p:THREE.Vector3,boss=false){
    const shell=add(new THREE.SphereGeometry(.58*scale,16,12),armor,0,0,0);shell.scale.set(1,.72,1);
    add(new THREE.TorusGeometry(.78*scale,.055,6,24),dark,0,0,0).rotation.x=Math.PI/2;
    add(new THREE.BoxGeometry(.58,.12,.14),glowMat,0,0,-.5*scale);
-   for(const side of [-1,1]){add(new THREE.CylinderGeometry(.06,.09,.5,8),dark,side*.75,0,0).rotation.z=Math.PI/2;}
+   for(const side of [-1,1]){
+    add(new THREE.CylinderGeometry(.06,.09,.5,8),dark,side*.75,0,0).rotation.z=Math.PI/2;
+    const wing=add(new THREE.CapsuleGeometry(.12,.72,4,8),armor,side*.86,.04,.04);wing.rotation.z=side*-.34;wing.rotation.x=.18;
+    const thruster=add(new THREE.TorusGeometry(.2,.045,6,16),glowMat,side*.92,-.03,.22);thruster.rotation.y=Math.PI/2;
+    add(new THREE.SphereGeometry(.1,10,8),glowMat,side*.92,-.03,.22);
+   }
+   const sensor=add(new THREE.SphereGeometry(.16,12,8),glowMat,0,.05,-.52);sensor.scale.set(1,.7,.45);
+   for(let fin=0;fin<3;fin++){const plate=add(new THREE.BoxGeometry(.07,.28,.42),dark,(fin-1)*.22,.38,.12);plate.rotation.z=(fin-1)*-.18;}
  }else{
    const tall=kind==='TANK'?1.95:1.48,wide=kind==='TANK'?.82:.54;
    const torso=add(new THREE.BoxGeometry(wide*scale,.78*scale,.42*scale),armor,0,.98*scale,0);
@@ -300,14 +307,25 @@ function spawn(kind:Kind,p:THREE.Vector3,boss=false){
    const chestPlate=add(new THREE.BoxGeometry(wide*scale*.92,.34*scale,.12*scale),trimMat,0,1.12*scale,-.235*scale);chestPlate.rotation.x=-.08;
    const reactorPlate=add(new THREE.BoxGeometry(.22*scale,.28*scale,.055*scale),glowMat,0,1.13*scale,-.31*scale);
    for(const side of [-1,1]){
-    const shoulder=add(new THREE.SphereGeometry(.27*scale,12,8),armor,side*.47*scale,1.32*scale,-.015);shoulder.scale.set(1,.72,1.12);
+    const upperArm=add(new THREE.CapsuleGeometry(.105*scale,.38*scale,5,10),armor,side*.48*scale,1.02*scale,.015);upperArm.rotation.z=side*-.16;
+    const forearm=add(new THREE.CapsuleGeometry(.115*scale,.32*scale,5,10),dark,side*.54*scale,.68*scale,-.015);forearm.rotation.z=side*-.12;
+    const gauntlet=add(new THREE.BoxGeometry(.2*scale,.22*scale,.24*scale),trimMat,side*.55*scale,.49*scale,-.04);
+    const shoulder=add(new THREE.SphereGeometry(.27*scale,16,12),armor,side*.47*scale,1.32*scale,-.015);shoulder.scale.set(1,.72,1.12);
+    const shoulderCap=add(new THREE.SphereGeometry(.23*scale,16,10),trimMat,side*.47*scale,1.39*scale,-.07);shoulderCap.scale.set(1,.48,1.2);
+    add(new THREE.TorusGeometry(.13*scale,.035*scale,6,12),glowMat,side*.47*scale,1.32*scale,-.22*scale).rotation.x=Math.PI/2;
     add(new THREE.SphereGeometry(.105*scale,10,8),dark,side*.47*scale,.91*scale,-.01);
+    const thigh=add(new THREE.CapsuleGeometry(.13*scale,.34*scale,5,10),dark,side*.2*scale,.57*scale,.015);thigh.rotation.x=.04;
+    const knee=add(new THREE.SphereGeometry(.15*scale,12,8),trimMat,side*.2*scale,.36*scale,-.13*scale);
     const shin=add(new THREE.BoxGeometry(.22*scale,.42*scale,.3*scale),armor,side*.2*scale,.22*scale,-.025);
     shin.rotation.x=-.06;add(new THREE.BoxGeometry(.24*scale,.1*scale,.34*scale),trimMat,side*.2*scale,.075*scale,-.06);
     add(new THREE.CylinderGeometry(.035*scale,.035*scale,.46*scale,8),glowMat,side*.32*scale,1.03*scale,.12*scale);
     add(new THREE.BoxGeometry(.08*scale,.2*scale,.12*scale),trimMat,side*.55*scale,1.03*scale,.03);
    }
    const pack=add(new THREE.BoxGeometry(.42*scale,.62*scale,.22*scale),dark,0,1.08*scale,.28*scale);
+   for(const side of [-1,1]){
+    const pod=add(new THREE.CylinderGeometry(.12*scale,.16*scale,.62*scale,10),trimMat,side*.2*scale,1.08*scale,.43*scale);pod.rotation.x=Math.PI/2;
+    const nozzle=add(new THREE.CylinderGeometry(.1*scale,.14*scale,.1*scale,10),glowMat,side*.2*scale,1.08*scale,.76*scale);nozzle.rotation.x=Math.PI/2;
+   }
    for(let vent=0;vent<4;vent++)add(new THREE.BoxGeometry(.3*scale,.035*scale,.035*scale),trimMat,0,(.88+vent*.12)*scale,.405*scale);
    for(let plate=0;plate<3;plate++)add(new THREE.BoxGeometry(.3*scale,.045*scale,.025*scale),glowMat,0,(1.02+plate*.1)*scale,-.305*scale);
  }
