@@ -1,5 +1,4 @@
 ﻿import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { FEEL } from './config';
 import { formatCareerDistance, getDailySeed, loadCareer, recordLegacyRun, updateCareer, type CareerProfile } from './career';
@@ -63,7 +62,7 @@ const persist=()=>localStorage.setItem(saveKey,JSON.stringify(save));
 const app=$('#app');
 app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 <section id="menu" class="screen"><div class="eyebrow">RUNNER PROGRAM // SIMULATION ACCESS</div><div class="brand">FLOW<span>STATE</span></div><div class="tagline">BREAK THE SIMULATION. LEAVE AN ECHO.</div><div class="menu-intro"><b>INDUSTRIAL SECTOR // ACCESS GRANTED</b><p>The simulation is unstable. Recover its data, master its movement systems, and find a way deeper. Your permanent career record is stored locally on this device.</p></div><nav class="menu"><button class="primary" data-action="play">ENTER THE SIMULATION <span>â†’</span></button><button data-action="archive">CAREER ARCHIVE</button><button data-action="research">RESEARCH NETWORK</button><button data-action="training">MOVEMENT TRAINING</button><button data-action="trial">ECHO TIME TRIAL <span>RACE THE ROUTE Â· PB ${trialBestTime?trialBestTime.toFixed(1)+'s':'â€”'}</span></button><button data-action="daily">DAILY FRACTURE <span>${getDailySeed()} Â· PB ${dailyRecords[getDailySeed()]?dailyRecords[getDailySeed()].bestTime.toFixed(1)+'s':'â€”'}</span></button><button data-action="settings">SETTINGS</button></nav><div class="control-guide"><b>CONTROLS</b><span><kbd>W A S D</kbd> Move</span><span><kbd>MOUSE</kbd> Look</span><span><kbd>CLICK</kbd> Fire</span><span><kbd>SPACE</kbd> Jump / air jump</span><span><kbd>SHIFT</kbd> Sprint / slide</span><span><kbd>E</kbd> Grapple / hold to extract</span><span><kbd>Q</kbd> Overdrive</span><span><kbd>F</kbd> Kinetic pulse</span><span><kbd>C</kbd> Air dash (airborne)</span><span><kbd>1 2 3</kbd> Weapons</span><span><kbd>R</kbd> Reload</span><span><kbd>ESC</kbd> Pause</span></div><div class="foot">DESKTOP: CLICK START, THEN CLICK THE ARENA TO CAPTURE MOUSE LOOK.</div></section>
-<section id="hud" class="hud"><div class="hud-top"><div><div class="hud-label">SECTOR / STAGE</div><div id="stage" class="hud-value">01</div></div><div style="text-align:center"><div class="hud-label">FLOW SCORE</div><div id="score" class="hud-value">000000</div><div id="combo" class="combo">FLOW x1.0</div></div><div style="text-align:right"><div class="hud-label">VELOCITY</div><div id="speed" class="speed">0</div><div class="hud-label">M / SEC</div></div></div><div class="crosshair" id="crosshair"></div><div id="notice" class="notice"></div><div id="extract-tracker" class="extract-tracker hidden"><div class="extract-kicker">EXTRACTION // ROOM 1 / 4</div><div class="extract-main"><span id="extract-arrow">â–²</span><b id="extract-distance">-- M</b></div><div id="extract-instruction">FOLLOW THE ARROW TO THE CYAN BEACON</div><div id="extract-tutorial" class="extract-tutorial hidden">FOLLOW THE ARROW. ENTER THE CYAN BEACON. HOLD <b>E</b> FOR 1.35 SECONDS TO BANK YOUR DATA. UNBANKED DATA IS LOST IF YOU DIE.</div><div class="extract-meter"><i id="extract-progress"></i></div></div><div id="echo-gap" class="echo-gap hidden"></div><div class="objective"><b id="objective-title">SECTOR OBJECTIVE</b><span id="objective-copy">Eliminate all hostiles</span></div><div class="inrun-controls"><b>QUICK CONTROLS</b><span>WASD move Â· Mouse aim</span><span>Click fire Â· Space jump / air jump</span><span>Shift sprint/slide Â· E grapple / hold to extract</span><span>Q overdrive Â· F kinetic pulse Â· C air dash Â· R reload</span><span>Glowing floor rings launch you</span><span>Orange volatile canisters chain-explode when shot or pulsed</span><span>Amber kinetic gates break when you hit them at sprint speed</span><span>Anchor units charge a gravity pulse. Dash out before it fires</span><span>Esc pause</span></div><div id="bossbar" class="bossbar hidden"><span id="bossname">HOSTILE</span><div><i id="bossfill"></i></div></div><div class="hud-bottom"><div><div class="health" id="health">100 <small>/ 100 HP</small></div><div class="hud-label" id="ability">GRAPPLE READY Â· Q OVERDRIVE</div></div><div class="weapon"><span id="weapon">ARC PISTOL</span><small id="ammo">12 / 72 Â· 1/2/3 SWITCH</small></div></div></section>
+<section id="hud" class="hud"><div class="hud-top"><div><div class="hud-label">SECTOR / STAGE</div><div id="stage" class="hud-value">01</div></div><div style="text-align:center"><div class="hud-label">FLOW SCORE</div><div id="score" class="hud-value">000000</div><div id="combo" class="combo">FLOW x1.0</div></div><div style="text-align:right"><div class="hud-label">VELOCITY</div><div id="speed" class="speed">0</div><div class="hud-label">M / SEC</div></div></div><div class="crosshair" id="crosshair"></div><div id="notice" class="notice"></div><div id="extract-tracker" class="extract-tracker hidden"><div class="extract-kicker">PRIMARY OBJECTIVE</div><div class="extract-main"><span id="extract-arrow">â–²</span><b id="extract-distance">-- M</b></div><div id="extract-instruction">FOLLOW THE ARROW TO THE CYAN BEACON</div><div id="extract-tutorial" class="extract-tutorial hidden">Reach the cyan beacon. Hold <b>E</b> to extract. Any data you collect is banked when you escape.</div><div class="extract-meter"><i id="extract-progress"></i></div></div><div id="echo-gap" class="echo-gap hidden"></div><div class="objective"><b id="objective-title">SECTOR OBJECTIVE</b><span id="objective-copy">Eliminate all hostiles</span></div><div class="inrun-controls"><b>CONTROLS</b><span>WASD move Â· Mouse aim Â· Click shoot</span><span>Space jump Â· Shift sprint Â· R reload</span><span>E grapple / hold at beacon to extract Â· Esc pause</span></div><div id="bossbar" class="bossbar hidden"><span id="bossname">HOSTILE</span><div><i id="bossfill"></i></div></div><div class="hud-bottom"><div><div class="health" id="health">100 <small>/ 100 HP</small></div><div class="hud-label" id="ability">GRAPPLE READY Â· Q OVERDRIVE</div></div><div class="weapon"><span id="weapon">ARC PISTOL</span><small id="ammo">12 / 72 Â· 1/2/3 SWITCH</small></div></div></section>
 <section id="trial-result" class="screen hidden"><div class="panel"><div class="eyebrow">MOVEMENT TRIAL // ROUTE COMPLETE</div><h2 id="trial-medal">UNRANKED.</h2><p id="trial-result-copy">Course completed.</p><div class="statgrid"><div class="stat"><small>YOUR TIME</small><b id="trial-time">0.0s</b></div><div class="stat"><small>PERSONAL BEST</small><b id="trial-best">â€”</b></div><div class="stat"><small>CHECKPOINTS</small><b>3 / 3</b></div><div class="stat"><small>ROUTE</small><b>INDUSTRIAL</b></div></div><div id="trial-splits" class="trial-splits"></div><div class="menu"><button class="primary" data-action="retry-trial">RUN IT AGAIN <span>â†»</span></button><button data-action="menu">RETURN TO HUB</button></div></div></section><section id="extracted" class="screen hidden"><div class="panel"><div class="eyebrow">SIGNAL SECURED // EXPEDITION COMPLETE</div><h2>DATA RECOVERED.</h2><p id="extract-summary">Extraction successful.</p><div class="statgrid"><div class="stat"><small>RECOVERED DATA</small><b id="extract-shards">0</b></div><div class="stat"><small>ROOMS REACHED</small><b id="extract-rooms">0 / 4</b></div><div class="stat"><small>ELIMINATIONS</small><b id="extract-kills">0</b></div><div class="stat"><small>EXPEDITION SCORE</small><b id="extract-score">0</b></div></div><div class="menu"><button class="primary" data-action="next-expedition">DEPLOY AGAIN <span>â†’</span></button><button data-action="menu">RETURN TO HUB</button></div></div></section><section id="archive" class="screen hidden"><div class="panel"><div class="eyebrow">PERSISTENT PILOT RECORD // LOCAL ARCHIVE</div><h2>THE ARCHIVE.</h2><p id="archive-summary">Career data is stored on this device.</p><div id="archive-grid" class="statgrid"></div><div class="eyebrow research-heading">SIMULATION MILESTONES</div><div id="archive-achievements" class="achievement-list"></div><div class="menu"><button class="primary" data-action="menu">RETURN TO HUB</button></div></div></section><section id="research" class="screen hidden"><div class="panel"><div class="eyebrow">INDUSTRIAL RESEARCH NETWORK</div><h2>RESEARCH.</h2><p>Spend banked research points on permanent movement, survival, and Echo systems. Modules apply automatically to future expeditions.</p><div class="statgrid"><div class="stat"><small>DATA SHARDS</small><b id="research-shards">0</b></div><div class="stat"><small>RESEARCH POINTS</small><b id="research-points">0</b></div><div class="stat"><small>REGIONS ACCESSIBLE</small><b id="research-regions">1</b></div><div class="stat"><small>MODULES DISCOVERED</small><b id="research-modules">0</b></div></div><div class="eyebrow research-heading">AVAILABLE MODULES</div><div id="research-modules-list" class="research-module-list"></div><div class="menu"><button class="primary" data-action="menu">RETURN TO HUB</button></div></div></section><section id="pause" class="screen hidden"><div class="panel"><div class="eyebrow">SIMULATION SUSPENDED</div><h2>PAUSED.</h2><p>WASD move Â· Mouse aim Â· Left-click fire Â· Space jump Â· Shift sprint/slide Â· E grapple Â· Q overdrive Â· F pulse Â· C air dash (airborne) Â· R reload Â· 1/2/3 weapons.</p><div class="menu"><button class="primary" data-action="resume">RESUME RUN</button><button data-action="restart">RESTART RUN</button><button data-action="settings">SETTINGS</button><button data-action="menu">MAIN MENU</button></div></div></section>
 <section id="dead" class="screen hidden"><div class="panel"><div class="eyebrow">SIGNAL LOST // RUN TERMINATED</div><h2>FLOW BROKEN.</h2><p id="deathcopy"></p><div class="menu"><button class="primary" data-action="retry">RUN IT BACK</button><button data-action="menu">MAIN MENU</button></div></div></section>
 <section id="settings" class="screen hidden"><div class="panel"><div class="eyebrow">SYSTEM CONFIGURATION</div><h2>YOUR RIG.</h2><div class="settings-row"><label for="sens">Mouse sensitivity</label><input id="sens" type="range" min=".3" max="2.5" step=".1" value="1"></div><div class="settings-row"><label for="fov">Field of view</label><input id="fov" type="range" min="75" max="110" step="1" value="94"></div><div class="settings-row"><label for="quality">Graphics quality</label><select id="quality"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div><div class="settings-row"><label for="motion">Reduced motion</label><input id="motion" type="checkbox"></div><div class="menu"><button class="primary" data-action="settings-back">SAVE / BACK</button></div></div></section>
@@ -92,22 +91,6 @@ scene.add(new THREE.HemisphereLight(0xe4f3ff,0x596879,2.2));const sun=new THREE.
 const glow=new THREE.PointLight(0xff642e,22,32);glow.position.set(0,5,0);scene.add(glow);
 const world=new THREE.Group(),foes=new THREE.Group();scene.add(world,foes);
 
-// Persistent visual-only Foundry model. Kept outside world so expedition resets don't dispose it.
-const foundryModel=new THREE.Group();
-foundryModel.position.set(0,-0.03,-22);
-foundryModel.visible=false;
-scene.add(foundryModel);
-
-new GLTFLoader().load('/models/foundry.glb',(gltf)=>{
-  foundryModel.add(gltf.scene);
-  const bounds=new THREE.Box3().setFromObject(gltf.scene);
-  const dimensions=new THREE.Vector3();
-  bounds.getSize(dimensions);
-  console.log('[FLOWSTATE] Foundry GLB loaded. Dimensions:',dimensions);
-  foundryModel.visible=mode==='expedition';
-},undefined,(error)=>{
-  console.error('[FLOWSTATE] Failed to load foundry.glb:',error);
-});
 const material=(c:number,r=.75,m=.15)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
 function makeSurfaceTexture(base:string,accent:string,repeat:number){
  const canvas=document.createElement('canvas');canvas.width=canvas.height=512;const ctx=canvas.getContext('2d')!;
@@ -257,7 +240,7 @@ function updateEnemyProjectiles(dt:number){
 }
 function note(t:string){$('#notice').textContent=t;noticeTime=1.8;}
 let audioContext:AudioContext|null=null,windOscillator:OscillatorNode|null=null,windGain:GainNode|null=null;function sound(freq:number,dur=.08,type:OscillatorType='sawtooth',vol=.035){try{const c=audioContext??(audioContext=new AudioContext());if(!windOscillator){windOscillator=c.createOscillator();windGain=c.createGain();windOscillator.type='sawtooth';windOscillator.frequency.value=FEEL.windBasePitch;windGain.gain.value=.0001;windOscillator.connect(windGain);windGain.connect(c.destination);windOscillator.start();}const o=c.createOscillator(),g=c.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,c.currentTime);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+dur);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+dur);}catch{}}
-function ui(next:Mode){mode=next;foundryModel.visible=next==='expedition';for(const id of ['menu','pause','dead','settings','stats','upgrade','archive','research','extracted','trial-result'])$('#'+id).classList.toggle('hidden',id!==next);$('#extract-tracker').classList.toggle('hidden',next!=='expedition');$('#hud').classList.toggle('active',next==='playing'||next==='training'||next==='expedition'||next==='trial');if(next!=='playing'&&next!=='training'&&next!=='expedition'&&next!=='trial'&&document.pointerLockElement)document.exitPointerLock();$('#hint').classList.toggle('hidden',next!=='playing'&&next!=='training'&&next!=='expedition'&&next!=='trial');}
+function ui(next:Mode){mode=next;for(const id of ['menu','pause','dead','settings','stats','upgrade','archive','research','extracted','trial-result'])$('#'+id).classList.toggle('hidden',id!==next);$('#extract-tracker').classList.toggle('hidden',next!=='expedition');$('#hud').classList.toggle('active',next==='playing'||next==='training'||next==='expedition'||next==='trial');if(next!=='playing'&&next!=='training'&&next!=='expedition'&&next!=='trial'&&document.pointerLockElement)document.exitPointerLock();$('#hint').classList.toggle('hidden',next!=='playing'&&next!=='training'&&next!=='expedition'&&next!=='trial');}
 function setWeaponModel(){const v=weapon==='ARC'?{body:[1,1,1],barrel:1,top:[1,1,1]}:weapon==='BREACH'?{body:[1.28,1.12,1.2],barrel:1.45,top:[1.15,1.2,1.25]}:{body:[.92,.95,1.28],barrel:2.05,top:[.9,.9,1.65]};gunBody.scale.set(...v.body as [number,number,number]);gunBarrel.scale.z=v.barrel;gunBarrel.visible=weapon!=='BREACH';breachBarrels.forEach(m=>m.visible=weapon==='BREACH');railCoil.visible=weapon==='RAIL';railSight.visible=weapon==='RAIL';gunSide.visible=weapon!=='RAIL';gunTop.scale.set(...v.top as [number,number,number]);gunBarrel.position.z=weapon==='ARC' ? -0.42 : weapon==='BREACH' ? -0.5 : -0.66;viewModel.position.x=weapon==='BREACH' ? 0.38 : 0.34;viewModel.position.z=weapon==='RAIL'?-.72:-.62;}
 function hud(){setWeaponModel();$('#stage').textContent=String(stage).padStart(2,'0');$('#score').textContent=Math.floor(score).toString().padStart(6,'0');$('#health').innerHTML=Math.max(0,Math.ceil(hp))+' <small>/ '+maxHp+' HP</small>';$('#weapon').textContent=weaponData[weapon].name;$('#ammo').textContent=reloadTime>0&&reloadWeapon===weapon?'RELOADING '+reloadTime.toFixed(1)+'s Â· R':mag[weapon]+' / '+reserve[weapon]+' Â· R RELOAD';$('#ammo').classList.toggle('ammo-low',mag[weapon]<=Math.max(1,Math.ceil(weaponData[weapon].size*.25)));$('#ammo').classList.toggle('reloading',reloadTime>0&&reloadWeapon===weapon);$('#combo').textContent='FLOW x'+combo.toFixed(1)+' Â· '+flowTierName();}
 function spawn(kind:Kind,p:THREE.Vector3,boss=false){
@@ -465,41 +448,12 @@ function buildExpedition(seed:string){
  expeditionLayout=generateIndustrialExpedition(seed);activatedRooms=new Set<number>([0]);
  const layout=expeditionLayout;
  block(0,-.5,-35.5,30,1,112,floorMat);
- block(-15.2,5,-35.5,.8,11,112,wallMat);block(15.2,5,-35.5,.8,11,112,wallMat);
- block(0,5,20,30,11,.8,wallMat);block(0,5,-91,30,11,.8,wallMat);
+ block(-15.2,5.5,-35.5,.8,12,112,wallMat);block(15.2,5.5,-35.5,.8,12,112,wallMat);
+ block(0,5.5,20,30,12,.8,wallMat);block(0,5.5,-91,30,12,.8,wallMat);
+ // A continuous roof seals the playable facility so the player never sees an exterior void.
+ block(0,11.85,-35.5,30,.7,112,darkMat);
  dressIndustrialSpace(30,112,-35.5,12);
- // Foundry containment: close the oversized side bypasses and turn the structure into the room's focal installation.
- // The collision walls sit tight to the imported building footprint, so the player must enter through the main approach.
- block(-6.65,5,-22,.55,10,20,wallMat);block(6.65,5,-22,.55,10,20,wallMat);
- // Heavy exterior buttresses and a framed blast-door approach around the imported Foundry asset.
- for(const side of [-1,1]){
-  block(side*7.15,5.1,-22, .42,10.2,22,darkMat);
-  block(side*7.15,9.9,-22,.62,.22,22,orangeMat,false);
-  block(side*7.15,5.2,-22,.12,8.8,21,side<0?blueMat:orangeMat,false);
-  for(const z of [-30,-26,-18,-14]){
-   block(side*7.6,5.1,z,1.25,10.2,.9,darkMat);
-   block(side*7.6,10.35,z,1.5,.18,.22,orangeMat,false);
-  }
-  // Tall exhaust stacks and service pipes rise above the roofline.
-  for(const x of [8.4,10.2]){
-   const pipe=new THREE.Mesh(new THREE.CylinderGeometry(.32,.42,11,12),trimMat);pipe.position.set(side*x,5.5,-22);pipe.castShadow=true;pipe.receiveShadow=true;world.add(pipe);
-   const cap=new THREE.Mesh(new THREE.TorusGeometry(.38,.09,8,16),warmStrip);cap.position.set(side*x,11,-22);world.add(cap);
-  }
- }
- // Oversized hangar portal and illuminated threshold make the entrance unmistakable.
- block(0,10.1,-11.4,14.2,.5,.65,darkMat);
- block(-6.8,5.2,-11.4,.6,10.4,.7,darkMat);block(6.8,5.2,-11.4,.6,10.4,.7,darkMat);
- block(0,10.45,-11.4,12.8,.12,.14,warningStrip,false);
- block(0,.08,-11.4,12.4,.08,1.6,coolStrip,false);
- for(let x=-5.4;x<=5.4;x+=1.8)block(x,.14,-11.4,.08,.12,1.1,trimMat,false);
- for(const z of [-29,-25,-19,-15]){
-  block(0,9.7,z,11.8,.22,.3,trimMat);
-  block(0,9.85,z,10.5,.06,.08,z===-22?coolStrip:warmStrip,false);
- }
- for(const side of [-1,1]){
-  block(side*11.8,4.4,-22,2.6,8.8,1.2,darkMat);
-  for(let n=0;n<5;n++)block(side*11.8,1.2+n*1.55,-22,2.1,.08,.18,trimMat,false);
- }
+ // The Foundry asset and its oversized surrounding structure are removed. Keep this route open and readable.
  for(const z of [-9,-35,-61]){
    block(-10,5,z,10,10,.9,wallMat);block(10,5,z,10,10,.9,wallMat);
    block(0,10.2,z,10,.35,1.2,darkMat);
@@ -512,17 +466,6 @@ function buildExpedition(seed:string){
      block(cover.x,cover.height/2,cover.z,cover.width,cover.height,cover.depth,darkMat);
      block(cover.x,cover.height+.04,cover.z,cover.width*.94,.08,cover.depth*.94,room.variant===1?blueMat:orangeMat,false);
    }
-   // Side catwalks create alternate elevation routes instead of a single ground-level corridor.
-   const routeSides=room.variant===0?[-1,1]:room.variant===1?[-1]:[1];
-   if(room.id==='industrial-2'||room.id==='industrial-4')spawnKineticBarrier(routeSides[0]*10.5,room.centerZ+4.35);
-   for(const side of routeSides){
-     block(side*10.5,1.35,room.centerZ+1.8,4.8,.5,7.2,darkMat);
-     block(side*10.5,1.63,room.centerZ+1.8,4.55,.08,6.95,blueMat,false);
-     const anchorRing=new THREE.Mesh(new THREE.TorusGeometry(.82,.09,8,20),orangeMat);
-     anchorRing.position.set(side*10.5,8.4,room.centerZ-4.8);world.add(anchorRing);
-     const anchorCore=new THREE.Mesh(new THREE.SphereGeometry(.16,8,8),blueMat);
-     anchorCore.position.copy(anchorRing.position);world.add(anchorCore);
-   }
    const lamp=new THREE.PointLight(room.variant===1?0x48d8ff:0xff7138,13,25);
    lamp.position.set(room.variant===1?-8:8,7,room.centerZ);world.add(lamp);arenaLights.push(lamp);
    for(const shard of room.shards){
@@ -531,12 +474,7 @@ function buildExpedition(seed:string){
      const ring=new THREE.Mesh(new THREE.TorusGeometry(.58,.045,7,24),new THREE.MeshBasicMaterial({color:0xffa36b}));
      ring.rotation.x=Math.PI/2;root.add(core,ring);scene.add(root);shardPickups.push({root,shard,baseY:1.35});
    }
-   if(room.id==='industrial-4'){const side=routeSides[0],secretRoot=new THREE.Group();secretRoot.position.set(side*12.1,2.42,room.centerZ+1.8);const secretCore=new THREE.Mesh(new THREE.OctahedronGeometry(.48,1),new THREE.MeshStandardMaterial({color:0xb78aff,emissive:0x6335b0,emissiveIntensity:2,metalness:.4,roughness:.25}));const secretRing=new THREE.Mesh(new THREE.TorusGeometry(.7,.05,7,24),new THREE.MeshBasicMaterial({color:0xc6a2ff}));secretRing.rotation.x=Math.PI/2;secretRoot.add(secretCore,secretRing);world.add(secretRoot);shardPickups.push({root:secretRoot,shard:{id:'SECRET-CACHE',x:side*12.1,z:room.centerZ+1.8,value:4},baseY:2.42});}
-   if(room.id!=='industrial-1')spawnVolatile(room.variant===1?8:-8,room.centerZ+2.2);
- }
- for(const x of [-10,10])for(const z of [-20,-46,-72]){
-   const ring=new THREE.Mesh(new THREE.TorusGeometry(1.05,.09,8,24),x<0?blueMat:orangeMat);ring.rotation.x=Math.PI/2;ring.position.set(x,.09,z);world.add(ring);
-   const hub=new THREE.Mesh(new THREE.CylinderGeometry(.55,.7,.12,12),darkMat);hub.position.set(x,.04,z);world.add(hub);launchPads.push({x,z,cooldown:.35});
+
  }
  const relay=new THREE.Group();relay.position.set(echoRelayPosition.x,0,echoRelayPosition.z);const relayBase=new THREE.Mesh(new THREE.CylinderGeometry(1.1,1.35,.18,12),darkMat);relayBase.position.y=.09;relay.add(relayBase);const relayRing=new THREE.Mesh(new THREE.TorusGeometry(.82,.075,8,24),new THREE.MeshStandardMaterial({color:0x8a72ff,emissive:0x302060,emissiveIntensity:1.1}));relayRing.rotation.x=Math.PI/2;relayRing.position.y=.28;relay.add(relayRing);const relayCore=new THREE.Mesh(new THREE.OctahedronGeometry(.3,1),new THREE.MeshStandardMaterial({color:0xa18aff,emissive:0x5b35a0,emissiveIntensity:1.2}));relayCore.position.y=1.1;relay.add(relayCore);world.add(relay);echoRelayGroup=relay;
  if(previousEcho&&previousEcho.seed===seed){echoGhost=createEchoGhost();scene.add(echoGhost);}
@@ -558,7 +496,7 @@ function updateExpedition(dt:number){
  updateEchoPlayback(dt);
  if(extractionPromptCooldown>0)extractionPromptCooldown=Math.max(0,extractionPromptCooldown-dt);
  if(position.z>-9)expeditionRoom=0;else if(position.z>-35)expeditionRoom=1;else if(position.z>-61)expeditionRoom=2;else expeditionRoom=3;
- if(!activatedRooms.has(expeditionRoom)){activatedRooms.add(expeditionRoom);const room=expeditionLayout.rooms[expeditionRoom];for(const hostile of room.hostiles)spawn(hostile.kind,new THREE.Vector3(hostile.x,hostile.kind==='DRONE'?3:0,hostile.z));if(room.hostiles.length)note('SECURITY RESPONSE // '+room.hostiles.length+' HOSTILES DEPLOYED');}
+ if(!activatedRooms.has(expeditionRoom)){activatedRooms.add(expeditionRoom);const room=expeditionLayout.rooms[expeditionRoom];for(const hostile of room.hostiles)spawnAtClearPoint(hostile.kind,new THREE.Vector3(hostile.x,hostile.kind==='DRONE'?3:0,hostile.z));if(room.hostiles.length)note('SECURITY RESPONSE // '+room.hostiles.length+' HOSTILES DEPLOYED');}
  for(let i=shardPickups.length-1;i>=0;i--){
    const pickup=shardPickups[i];pickup.root.rotation.y+=dt*1.2;pickup.root.position.y=pickup.baseY+Math.sin(performance.now()*.002+i)*.12;
    if(pickup.root.position.distanceTo(position)<1.8){
@@ -629,7 +567,7 @@ function renderArchive(){
 function updateObjective(){
  const alive=enemies.filter(e=>e.alive).length,total=enemies.length,cleared=total-alive;
  if(mode==='trial'){$('#extract-tracker').classList.add('hidden');$('#objective-title').textContent='ECHO TIME TRIAL // CHECKPOINT '+Math.min(3,trialCheckpoint+1)+' / 3';$('#objective-copy').textContent='TIME '+trialTime.toFixed(1)+'s Â· '+(trialCheckpoint<3?'REACH CHECKPOINT '+(trialCheckpoint+1):'REACH THE FINISH GATE');return;}
- if(mode==='expedition'&&expeditionLayout){const room=expeditionLayout.rooms[expeditionRoom];$('#extract-tracker').querySelector('.extract-kicker')!.textContent='EXTRACTION // ROOM '+(expeditionRoom+1)+' / 4';$('#extract-tutorial').classList.toggle('hidden',extractionIntroRemaining<=0||extracting);$('#objective-title').textContent=(dailyRun?'DAILY FRACTURE // ':'')+room.title+' // INDUSTRIAL';const extractionDistance=Math.hypot(position.x-expeditionLayout.extraction.x,position.z-expeditionLayout.extraction.z);const extractionLabel=extracting?'HOLD E TO EXTRACT '+Math.min(100,Math.round(extractionProgress/1.35*100))+'%':extractionDistance<=3.6?'HOLD E TO BANK DATA':'REACH BEACON TO EXTRACT';$('#objective-copy').textContent=expeditionUnbanked+' DATA CARRIED Â· '+alive+' HOSTILES ACTIVE Â· '+extractionLabel;
+ if(mode==='expedition'&&expeditionLayout){$('#extract-tracker').querySelector('.extract-kicker')!.textContent='PRIMARY OBJECTIVE';$('#extract-tutorial').classList.toggle('hidden',extractionIntroRemaining<=0||extracting);const extractionDistance=Math.hypot(position.x-expeditionLayout.extraction.x,position.z-expeditionLayout.extraction.z);$('#objective-title').textContent=extracting?'EXTRACTION IN PROGRESS':'REACH THE CYAN BEACON';$('#objective-copy').textContent=extracting?'Keep holding E until the bar fills.': 'Move forward through the facility. Fight or avoid security. Collect data if you want.';
   const dx=expeditionLayout.extraction.x-position.x,dz=expeditionLayout.extraction.z-position.z,targetAngle=Math.atan2(dx,-dz);let relative=targetAngle-yaw;while(relative>Math.PI)relative-=Math.PI*2;while(relative< -Math.PI)relative+=Math.PI*2;
   $('#extract-arrow').style.transform='rotate('+relative+'rad)';$('#extract-distance').textContent=extractionDistance.toFixed(1)+' M';$('#extract-instruction').textContent=extracting?'HOLD E // BANKING DATA '+Math.min(100,Math.round(extractionProgress/1.35*100))+'%':extractionDistance<=3.6?'HOLD E TO EXTRACT // STAY IN THE BEACON':'FOLLOW THE ARROW TO THE CYAN BEACON';$('#extract-progress').style.width=(extracting?Math.min(100,extractionProgress/1.35*100):0)+'%';$('#extract-tracker').classList.remove('hidden');$('#extract-tracker').classList.toggle('extract-near',extractionDistance<=3.6);$('#extract-tracker').classList.toggle('extracting',extracting);return;}
  $('#extract-tracker').classList.add('hidden');
@@ -687,7 +625,7 @@ function shoot(){
    const shotDir=dir.clone().add(new THREE.Vector3((Math.random()-.5)*w.spread,(Math.random()-.5)*w.spread,0).applyQuaternion(camera.quaternion)).normalize();
    ray.set(camera.position,shotDir);ray.far=weapon==='RAIL'?150:65;
    const hits=ray.intersectObjects(targets,false);
-   const blockers=ray.intersectObjects([...world.children,...(foundryModel.visible?foundryModel.children:[])],true);
+   const blockers=ray.intersectObjects(world.children,true);
    const firstBlocker=blockers[0];
    const hit=hits[0]&&(!firstBlocker||hits[0].distance<firstBlocker.distance)?hits[0]:undefined;
    const end=hit?hit.point:firstBlocker?firstBlocker.point:camera.position.clone().addScaledVector(shotDir,ray.far);
@@ -719,6 +657,29 @@ function moveEnemy(p:THREE.Vector3,dx:number,dz:number,radius=.5,height=2.35){
   const nz=p.z+sz;
   if(!enemyBlocked(p.x,nz,p.y,radius,height))p.z=nz;
  }
+}
+function findClearEnemySpawn(kind:Kind,requested:THREE.Vector3):THREE.Vector3{
+ const drone=kind==='DRONE',radius=kind==='TANK'?.78:kind==='ANCHOR'?.72:.55,height=drone?1.25:kind==='TANK'?2.8:2.45;
+ let best:THREE.Vector3|null=null,bestScore=Infinity;
+ for(let ring=0;ring<=8;ring++){
+  const step=ring*.8;
+  for(let xi=-ring;xi<=ring;xi++)for(let zi=-ring;zi<=ring;zi++){
+   if(ring>0&&Math.abs(xi)!==ring&&Math.abs(zi)!==ring)continue;
+   const x=clamp(requested.x+xi*.8,-13.7,13.7),z=clamp(requested.z+zi*.8,-89.5,18.5),y=drone?3:0;
+   if(enemyBlocked(x,z,y,radius,height))continue;
+   if(enemies.some(e=>e.alive&&Math.hypot(e.root.position.x-x,e.root.position.z-z)<(e.kind==='TANK'?2.1:1.7)))continue;
+   const playerGap=Math.hypot(position.x-x,position.z-z);
+   if(playerGap<4.5)continue;
+   const score=(x-requested.x)**2+(z-requested.z)**2+(playerGap<7?(7-playerGap)*2:0);
+   if(score<bestScore){bestScore=score;best=new THREE.Vector3(x,y,z);}
+  }
+  if(best&&bestScore<1.5)break;
+ }
+ return best||new THREE.Vector3(clamp(requested.x,-13.7,13.7),drone?3:0,clamp(requested.z,-89.5,18.5));
+}
+function spawnAtClearPoint(kind:Kind,requested:THREE.Vector3,boss=false){
+ const safe=findClearEnemySpawn(kind,requested);
+ spawn(kind,safe,boss);
 }
 function updateEnemies(dt:number){
  for(const e of enemies){
