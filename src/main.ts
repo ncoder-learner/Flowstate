@@ -322,7 +322,8 @@ function buildArena(){clearPickups();hazardTimer=0;hazardHitCooldown=0;hazardCyc
    block(side*22,4,0,1,8,38,wallMat);
    for(let z=-18;z<=14;z+=8)block(side*25,3,z,.25,5,.25,orangeMat,false);
  }
- dressIndustrialSpace(56,56,0,12);\n block(0,1.05,-5,5,2.1,1.4,darkMat);block(0,2.14,-5,4.8,.08,1.25,orangeMat,false);
+ dressIndustrialSpace(56,56,0,12);
+ block(0,1.05,-5,5,2.1,1.4,darkMat);block(0,2.14,-5,4.8,.08,1.25,orangeMat,false);
  block(-6,1.3,-13,3,2.6,3,darkMat);block(6,1.3,-13,3,2.6,3,darkMat);
  block(0,.06,19,7,.12,7,orangeMat,false);block(0,5,-25,10,.5,.7,blueMat,false);
  // Launch pads reward routing through the outer lanes and feed directly into the air-movement loop.
@@ -434,7 +435,8 @@ function buildExpedition(seed:string){
  const layout=expeditionLayout;
  block(0,-.5,-35.5,30,1,112,floorMat);
  block(-15.2,5,-35.5,.8,11,112,wallMat);block(15.2,5,-35.5,.8,11,112,wallMat);
- block(0,5,20,30,11,.8,wallMat);block(0,5,-91,30,11,.8,wallMat);\n dressIndustrialSpace(30,112,-35.5,12);
+ block(0,5,20,30,11,.8,wallMat);block(0,5,-91,30,11,.8,wallMat);
+ dressIndustrialSpace(30,112,-35.5,12);
  for(const z of [-9,-35,-61]){
    block(-10,5,z,10,10,.9,wallMat);block(10,5,z,10,10,.9,wallMat);
    block(0,10.2,z,10,.35,1.2,darkMat);
