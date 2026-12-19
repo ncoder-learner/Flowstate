@@ -135,6 +135,97 @@ export function buildGauntletCourse(): GauntletCourse {
     root.add(frame);
   }
 
+
+  // Cinematic environment: an industrial raceway suspended inside a vast reactor chamber.
+  // Repeated architecture is instanced to keep draw calls low on older desktop GPUs and Quest.
+  const towerGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const towerMaterial = new THREE.MeshStandardMaterial({
+    color: 0x101c27, roughness: 0.82, metalness: 0.42,
+  });
+  const towerCount = 34;
+  const towers = new THREE.InstancedMesh(towerGeometry, towerMaterial, towerCount);
+  const towerDummy = new THREE.Object3D();
+  for (let i = 0; i < towerCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const row = Math.floor(i / 2);
+    const z = 8 - row * 7.1;
+    const height = 7 + (row % 4) * 3.5;
+    towerDummy.position.set(side * (9.5 + (row % 3) * 2.2), height / 2 - 0.2, z);
+    towerDummy.scale.set(2.2 + (row % 2) * 1.4, height, 3.8 + (row % 3));
+    towerDummy.rotation.set(0, (row % 2 ? 1 : -1) * 0.035, 0);
+    towerDummy.updateMatrix();
+    towers.setMatrixAt(i, towerDummy.matrix);
+  }
+  towers.instanceMatrix.needsUpdate = true;
+  towers.frustumCulled = true;
+  root.add(towers);
+
+  // Long luminous guide rails establish scale and make the racing line readable.
+  const guideMaterial = new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: 0.78 });
+  const warmGuideMaterial = new THREE.MeshBasicMaterial({ color: 0xe17430, transparent: true, opacity: 0.9 });
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 94), guideMaterial);
+    rail.position.set(side * 4.72, 0.06, -43);
+    root.add(rail);
+    const outerRail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 94), warmGuideMaterial);
+    outerRail.position.set(side * 5.72, 0.08, -43);
+    root.add(outerRail);
+  }
+
+  // Inlaid floor panels and transverse timing marks add a clear sense of speed.
+  const panelMaterial = new THREE.MeshStandardMaterial({
+    color: 0x172633, roughness: 0.58, metalness: 0.58,
+    emissive: 0x07131c, emissiveIntensity: 0.55,
+  });
+  const panelGeometry = new THREE.BoxGeometry(7.5, 0.035, 0.12);
+  const panelCount = 42;
+  const floorPanels = new THREE.InstancedMesh(panelGeometry, panelMaterial, panelCount);
+  for (let i = 0; i < panelCount; i++) {
+    const z = -3 - i * 2.15;
+    towerDummy.position.set(0, 0.035, z);
+    towerDummy.rotation.set(0, 0, 0);
+    towerDummy.scale.set(1, 1, 1);
+    towerDummy.updateMatrix();
+    floorPanels.setMatrixAt(i, towerDummy.matrix);
+  }
+  floorPanels.instanceMatrix.needsUpdate = true;
+  root.add(floorPanels);
+
+  // Overhead luminaires create a repeating visual rhythm without real-time shadows.
+  const lampGeometry = new THREE.BoxGeometry(2.4, 0.09, 0.22);
+  const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x8beaff });
+  const lampCount = 10;
+  const lamps = new THREE.InstancedMesh(lampGeometry, lampMaterial, lampCount);
+  for (let i = 0; i < lampCount; i++) {
+    towerDummy.position.set(0, 5.15, -5 - i * 9.1);
+    towerDummy.rotation.set(0, 0, 0);
+    towerDummy.scale.set(1, 1, 1);
+    towerDummy.updateMatrix();
+    lamps.setMatrixAt(i, towerDummy.matrix);
+  }
+  lamps.instanceMatrix.needsUpdate = true;
+  root.add(lamps);
+
+  // Small emissive pylons give the route a sense of depth beyond the playable floor.
+  const pylonGeometry = new THREE.CylinderGeometry(0.12, 0.2, 3.8, 6);
+  const pylonMaterial = new THREE.MeshStandardMaterial({
+    color: 0x1a3442, emissive: 0x0a536a, emissiveIntensity: 1.15,
+    roughness: 0.38, metalness: 0.62,
+  });
+  const pylonCount = 16;
+  const pylons = new THREE.InstancedMesh(pylonGeometry, pylonMaterial, pylonCount);
+  for (let i = 0; i < pylonCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const row = Math.floor(i / 2);
+    towerDummy.position.set(side * 7.1, 1.9, -7 - row * 11.2);
+    towerDummy.rotation.set(0, 0, 0);
+    towerDummy.scale.set(1, 1, 1);
+    towerDummy.updateMatrix();
+    pylons.setMatrixAt(i, towerDummy.matrix);
+  }
+  pylons.instanceMatrix.needsUpdate = true;
+  root.add(pylons);
+
   const checkpoints: CourseCheckpoint[] = [
     { id: 1, position: new THREE.Vector3(0, 2.2, -18), halfWidth: 3.2, minHeight: 0.25, maxHeight: 5.0 },
     { id: 2, position: new THREE.Vector3(0, 2.2, -43), halfWidth: 3.2, minHeight: 0.25, maxHeight: 5.0 },
