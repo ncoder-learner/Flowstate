@@ -503,9 +503,9 @@ function addParkourRoute(room:IndustrialRoom){
  // Three authored route patterns preserve the objective but change the movement rhythm.
  // Each jump remains within the current movement system's intended range.
  const routes=[
-  [{x:-4.7,top:1.65,z:c+7.1,w:4.1,d:3.4},{x:4.6,top:3.35,z:c+3.1,w:3.5,d:3.1},{x:-4.2,top:5.05,z:c-.9,w:3.5,d:3.1},{x:4.4,top:3.35,z:c-4.9,w:3.5,d:3.1},{x:0,top:1.75,z:c-8.8,w:5.2,d:3.3}],
-  [{x:0,top:1.7,z:c+7.2,w:4.8,d:3.5},{x:-5.3,top:3.25,z:c+3.0,w:3.6,d:3.1},{x:5.1,top:4.85,z:c-.8,w:3.6,d:3.1},{x:-4.7,top:3.15,z:c-4.8,w:3.6,d:3.1},{x:0,top:1.75,z:c-8.7,w:5.2,d:3.4}],
-  [{x:5.0,top:1.7,z:c+7.0,w:4.0,d:3.4},{x:5.0,top:3.3,z:c+2.8,w:3.8,d:3.0},{x:0,top:4.9,z:c-.8,w:4.2,d:3.0},{x:-5.0,top:3.25,z:c-4.7,w:3.8,d:3.0},{x:-5.0,top:1.75,z:c-8.7,w:4.0,d:3.4}]
+  [{x:-3.2,top:1.65,z:c+7.1,w:4.2,d:3.4},{x:3.2,top:3.35,z:c+3.1,w:4.0,d:3.1},{x:-3.2,top:5.05,z:c-.9,w:4.0,d:3.1},{x:3.2,top:3.35,z:c-4.9,w:4.0,d:3.1},{x:0,top:1.75,z:c-8.8,w:5.2,d:3.3}],
+  [{x:0,top:1.7,z:c+7.2,w:4.8,d:3.5},{x:-3.1,top:3.25,z:c+3.0,w:4.0,d:3.1},{x:3.1,top:4.85,z:c-.8,w:4.0,d:3.1},{x:-3.1,top:3.15,z:c-4.8,w:4.0,d:3.1},{x:0,top:1.75,z:c-8.7,w:5.2,d:3.4}],
+  [{x:3.2,top:1.7,z:c+7.0,w:4.2,d:3.4},{x:3.2,top:3.3,z:c+2.8,w:4.0,d:3.0},{x:0,top:4.9,z:c-.8,w:4.2,d:3.0},{x:-3.2,top:3.25,z:c-4.7,w:4.0,d:3.0},{x:-3.2,top:1.75,z:c-8.7,w:4.2,d:3.4}]
  ] as const;
  const steps=routes[room.variant%routes.length];
  const accent=room.variant===1?blueMat:orangeMat;
