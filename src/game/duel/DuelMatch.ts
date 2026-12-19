@@ -10,7 +10,7 @@ export interface DuelMatchState {
   parkourWinner: DuelPlayerId | null;
   showdownRound: number;
   points: Record<DuelPlayerId, number>;
-  roundWinners: DuelPlayerId[];
+  roundWinners: Array<DuelPlayerId | 'DRAW'>;
   winner: DuelPlayerId | null;
   suddenDeath: boolean;
 }
@@ -75,17 +75,17 @@ export function recordParkourFinish(
 
 export function resolveShowdownRound(
   state: DuelMatchState,
-  winner: DuelPlayerId,
+  winner: DuelPlayerId | null,
 ): DuelMatchState {
   if (state.phase !== 'showdown') return state;
 
-  const points = { ...state.points, [winner]: state.points[winner] + 1 };
-  const roundWinners = [...state.roundWinners, winner];
-  if (points[winner] >= 2) {
+  const points = winner ? { ...state.points, [winner]: state.points[winner] + 1 } : state.points;
+  const roundWinners = [...state.roundWinners, winner ?? 'DRAW'];
+  if (winner && points[winner] >= 2) {
     return { ...state, phase: 'results', points, roundWinners, winner, suddenDeath: false };
   }
 
-  if (state.suddenDeath) {
+  if (state.suddenDeath && winner) {
     return { ...state, phase: 'results', points, roundWinners, winner, suddenDeath: true };
   }
 
@@ -93,12 +93,10 @@ export function resolveShowdownRound(
     return { ...state, points, roundWinners, showdownRound: state.showdownRound + 1 };
   }
 
-  // If the race and two showdown rounds leave the score tied, play one decider.
-  const other: DuelPlayerId = winner === 'A' ? 'B' : 'A';
   if (points.A === points.B) {
     return { ...state, points, roundWinners, showdownRound: state.showdownRound + 1, suddenDeath: true };
   }
-  return { ...state, phase: 'results', points, roundWinners, winner: points.A > points.B ? 'A' : other };
+  return { ...state, phase: 'results', points, roundWinners, winner: points.A > points.B ? 'A' : 'B' };
 }
 
 export function abandonDuelMatch(state: DuelMatchState): DuelMatchState {
