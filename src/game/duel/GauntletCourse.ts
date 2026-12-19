@@ -49,13 +49,13 @@ function beam(root: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, radius: num
 }
 function gate(root: THREE.Group, z: number, finish = false): void {
   const color = finish ? MAT.orange : MAT.cyan;
-  const width = finish ? 8 : 7;
+  const width = finish ? 8.5 : 9.2;
   const height = finish ? 6.1 : 5.2;
   for (const side of [-1, 1]) {
     box(root, [], side * width / 2, height / 2, z, 0.2, height, 0.24, color, 'obstacle', false);
   }
   box(root, [], 0, height, z, width, 0.18, 0.24, color, 'obstacle', false);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(finish ? 2.8 : 2.35, finish ? 0.13 : 0.09, 8, 40),
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(finish ? 3.0 : 3.15, finish ? 0.13 : 0.11, 8, 48),
     new THREE.MeshBasicMaterial({ color: finish ? 0xe17430 : 0x48d8ff, transparent: true, opacity: 0.86 }));
   ring.position.set(0, finish ? 2.8 : 2.55, z);
   root.add(ring);
