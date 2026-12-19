@@ -1,7 +1,7 @@
 name: Build FLOWSTATE
 on:
   push:
-    branches: [main, build/flowstate-gameplay]
+    branches: [main, build/flowstate-gameplay, vr/webxr-development]
   pull_request:
     branches: [main]
 jobs:
