@@ -2,19 +2,13 @@
 
 ## Product direction
 
-FLOWSTATE is a first-person movement-extraction game set inside a failing artificial simulation. The signature mechanic is **Echo Runs**: recorded player movement that can later be replayed as a route reference and, after synchronization work, as an interactive world actor.
+FLOWSTATE is evolving from a first-person movement-extraction prototype into a high-velocity competitive movement game. Its identity should come from three connected pillars:
 
-The primary loop is:
+1. **Movement mastery:** expressive momentum-based parkour with meaningful routes, recoverable mistakes, and a high skill ceiling.
+2. **Psychological competition:** public objectives create visible conflict; private objectives create deception, prediction, and mind games.
+3. **Presentation:** a distinctive premium simulation aesthetic, strong architectural landmarks, responsive feedback, and stable performance on desktop and Quest Browser.
 
-1. Enter a simulation expedition.
-2. Traverse connected industrial spaces using momentum, slides, jumps, grapples, and air dashes.
-3. Recover optional data and experimental technology.
-4. Decide whether to extract or push deeper.
-5. Bank recovered data only after a successful extraction.
-6. Research permanent abilities and unlock deeper simulation regions.
-7. Review the run Echo and improve the next attempt.
-
-Combat is a pressure system and a movement tool, not the sole objective.
+The existing expedition, extraction, Echo, career, and research systems remain available as supporting modes and technical foundations. They are not a substitute for making the competitive loop fun.
 
 ## Implementation phases
 
@@ -66,7 +60,7 @@ Combat is a pressure system and a movement tool, not the sole objective.
 - [x] Add the Anchor enemy: a stationary unit that telegraphs a gravity pulse, then pulls the player toward it unless they dash clear.
 - [ ] Add further enemy archetypes and more combat/traversal synergies without relying on enemy health inflation.
 
-### Phase 6 — Competitive systems (daily foundation implemented)
+### Phase 6 — Competitive foundations (partially implemented)
 - [x] Daily Fractures use a shared deterministic daily seed and daily modifier.
 - [x] Save local daily extraction PBs, best recovered data, and clear count.
 - [x] Add a three-checkpoint industrial time trial with visible full-height gates and a finish arch.
@@ -74,27 +68,59 @@ Combat is a pressure system and a movement tool, not the sole objective.
 - [x] Require the runner to pass through the visible gate frames, not merely cross the checkpoint's Z coordinate.
 - [x] Race against the previous-run Echo when a matching recording exists.
 - [x] Award platinum/gold/silver/bronze/unranked medals and persist local time and split personal bests.
+- [x] Add a first standalone Gauntlet entry, timer, checkpoints, finish, local PB, and PB Echo.
+- [ ] Replace the current simple Gauntlet layout with a hand-authored, skill-based course redesign (see Phase 7).
 - [ ] Add multiple trial routes and an online leaderboard only after the offline loop is stable.
 
-### Phase 7 — Content expansion (foundation in place)
-- [x] Four industrial rooms with deterministic cover variants, catwalks, grapple anchors, shard routes, and Echo relay.
-- [x] Add a hidden final-room catwalk cache with a persistent discovery achievement.
-- [ ] Add Vertical, Fracture, and Core regions.
-- [ ] Add additional secrets, boss encounters, and experimental abilities.
-- [ ] Combine hand-authored landmark rooms through validated procedural routing.
+### Phase 7 — Gauntlet redesign: movement mastery (next priority)
+The current Gauntlet is a functional prototype, not the intended course quality. The recent environmental dressing did not materially change its route or challenge. Do not treat more decoration as a course redesign.
 
-### Phase 8 — Release polish (ongoing)
-- [x] Add explicit extraction onboarding and an always-visible directional objective.
-- [x] Add collision recovery and lower the movement speed envelope.
+- [ ] Rebuild the route around distinct movement sequences rather than a mostly flat forward run with isolated obstacles.
+- [ ] Introduce momentum chains that deliberately combine sprint-slide, jump, grapple, air dash, and precision landings.
+- [ ] Build substantial verticality: climbs, drops, wall-adjacent routes, elevated transfers, tunnels, and dramatic long-gap transitions where supported by the movement controller.
+- [ ] Provide a readable main route and at least one difficult, time-saving shortcut with a meaningful risk/reward trade-off.
+- [ ] Make failure costly through lost time, speed, or route position, but provide recovery paths rather than forcing frequent full restarts.
+- [ ] Use authored set pieces and a clear visual progression: launch, technical traversal, high-risk transfer, recovery/flow section, and finish.
+- [ ] Establish a distinctive architectural language with large landmarks, material variation, lighting contrast, and environmental motion; avoid a floating-block obstacle course.
+- [ ] Keep geometry and effects performant through instancing, shared materials, bounded draw calls, and quality-aware effects.
+- [ ] Validate course reachability against actual player movement limits and test on older desktop hardware and Quest Browser.
+- [ ] Gate completion on a meaningful improvement in route variety, difficulty, visual identity, and replayability, not merely a successful build.
+
+### Phase 8 — Showdown: hybrid objective mind games (design direction approved; not implemented)
+The showdown's defining mechanic is a hybrid of a shared public objective and individual secret objectives. The public objective gives both players a visible reason to compete; private objectives create deception, strategic divergence, and opponent-reading.
+
+- [ ] Define a compact round state machine: briefing, active play, scoring, reveal, and rematch/next round.
+- [ ] Start with two public objectives: Control the Grid and Core Run. Add further variants only after the first two are fun.
+- [ ] Prototype six secret objectives across deception, movement, manipulation, hunting, stealth, and opportunism.
+- [ ] Ensure each secret objective is legible to its owner, achievable within the round, and counterable through opponent observation or interruption.
+- [ ] Keep objective identities private; expose fair clues through visible actions, environmental changes, and audio cues.
+- [ ] Add a limited bluff mechanic that lets a player broadcast a misleading intent signal; avoid unlimited or purely random deception.
+- [ ] Build an end-of-round reveal that explains both objectives, completed actions, and key misdirection moments.
+- [ ] Make parkour routes integral to objectives: objective locations should require movement decisions, not stationary interaction loops.
+- [ ] Use one shared arena with multiple levels, route intersections, line-of-sight breaks, risky shortcuts, and a small number of mechanisms that affect both players.
+- [ ] Define scoring and timeout rules before implementation. Initial prototype: one public point and one secret point available per player; first to two points wins, with a clear tie-breaker.
+- [ ] Playtest whether players can infer, bluff, intercept, and adapt; don't expand the objective pool until those behaviors emerge naturally.
+
+### Phase 9 — Match structure and real-time multiplayer (later)
+- [ ] Connect the Gauntlet race and objective showdown into a coherent match with consistent movement rules and presentation.
+- [ ] Prototype the complete offline match loop before online networking: race, showdown rounds, results, and instant rematch.
+- [ ] Investigate Colyseus for authoritative 1v1 sessions only after offline mechanics are validated.
+- [ ] Add fixed-timestep server simulation, prediction/reconciliation, interpolation, validation, reconnect, and latency testing.
+- [ ] Preserve a local practice path and avoid requiring accounts before players can try the game.
+
+### Phase 10 — Release polish and community
 - [ ] Tune audio identity, lighting, effects, performance budgets, accessibility, and onboarding.
 - [ ] Add automated layout reachability checks and regression testing.
-- [ ] Browser playtest at representative desktop resolutions.
+- [ ] Browser playtest at representative desktop resolutions and Quest Browser.
+- [ ] Add challenge links, friend records, daily shared courses, and shareable match results after the core loop is stable.
+- [ ] Add content variations and community events only after repeat-play behavior is demonstrated.
 
 ## Technical constraints
 
 - Free dependencies and assets only.
 - No backend required for the core game; career data and Echoes are local-first.
 - Keep the existing Three.js + TypeScript + Vite stack.
-- Keep changes on `autonomous/polish-and-content`; do not merge or deploy without explicit approval.
+- Keep changes on `vr/webxr-development`; do not merge or deploy without explicit approval.
 - Treat a successful `npm run build` and an actual browser playtest as separate verification steps.
 - Echo recordings must be bounded in size and versioned before they become persistent progression data.
+- Prefer small, testable modules over expanding the existing monolithic `main.ts` further.
