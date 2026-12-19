@@ -6,7 +6,7 @@ import { formatCareerDistance, getDailySeed, loadCareer, recordLegacyRun, update
 import { generateIndustrialExpedition, type IndustrialExpedition, type IndustrialRoom, type IndustrialShard } from './expedition';
 import { ECHO_MAX_SAMPLES, ECHO_SAMPLE_INTERVAL, loadEcho, sampleEcho, saveEcho, type EchoRecording, type EchoSample } from './echo';
 import { getTrialMedal, loadTrialBest, loadTrialSplits, saveTrialSplits, saveTrialTime, TRIAL_CHECKPOINTS, TRIAL_FINISH_Z } from './trials';
-import { disposeGauntletRun, gauntletObjectiveText, startGauntletRun, updateGauntletRun, type GauntletHost, type GauntletRun } from './game/duel/GauntletRun';
+import { disposeGauntletRun, gauntletHud, pickGauntletAnchor, startGauntletRun, updateGauntletRun, type GauntletAbilityState, type GauntletHost, type GauntletRun } from './game/duel/GauntletRun';
 import './style.css';
 
 let career: CareerProfile = loadCareer();
@@ -114,10 +114,11 @@ const fillLight=new THREE.HemisphereLight(0xc8e7ff,0x101923,.65);scene.add(fillL
 const rimLight=new THREE.DirectionalLight(0x9bdcff,.8);rimLight.position.set(-18,22,22);scene.add(rimLight);
 const playerRig=new THREE.Group();scene.add(playerRig);const camera=new THREE.PerspectiveCamera(94,innerWidth/innerHeight,.08,260);camera.rotation.order='YXZ';camera.position.set(0,1.7,0);playerRig.add(camera);
 const leftController=renderer.xr.getController(0),rightController=renderer.xr.getController(1);playerRig.add(leftController,rightController);
-let vrMoveX=0,vrMoveY=0,vrTurnCooldown=0;
+let vrMoveX=0,vrMoveY=0,vrTurnCooldown=0,vrSprint=false,vrTetherHeld=false;
 const viewModel=new THREE.Group();camera.add(viewModel);viewModel.position.set(.34,-.3,-.62);
 leftController.addEventListener('selectstart',()=>{if(renderer.xr.isPresenting&&(mode==='expedition'||mode==='playing'||mode==='training'||mode==='trial'))jumpBuffer=FEEL.jumpBufferTime;});
 rightController.addEventListener('selectstart',()=>{if(renderer.xr.isPresenting&&(mode==='expedition'||mode==='playing'||mode==='training'||mode==='trial'))shoot();});
+rightController.addEventListener('squeezestart',()=>{if(renderer.xr.isPresenting&&mode==='trial'&&gauntletRun)airDash();});
 leftController.addEventListener('squeezestart',()=>{if(!renderer.xr.isPresenting)return;if(mode==='expedition'||mode==='playing'||mode==='training'||mode==='trial'){resumeMode=mode;ui('paused');}else if(mode==='paused')ui(resumeMode);});
 renderer.xr.addEventListener('sessionstart',()=>{camera.position.set(0,0,0);rightController.add(viewModel);viewModel.position.set(0,-.055,-.16);viewModel.rotation.set(0,0,0);viewModel.scale.setScalar(.82);document.body.classList.add('vr-mode');});
 renderer.xr.addEventListener('sessionend',()=>{camera.position.set(0,1.7,0);camera.add(viewModel);viewModel.position.set(.34,-.3,-.62);viewModel.rotation.set(0,0,0);viewModel.scale.setScalar(1);document.body.classList.remove('vr-mode');});
@@ -557,6 +558,10 @@ function clearShardPickups(){
  for(const pickup of shardPickups){scene.remove(pickup.root);pickup.root.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});}
  shardPickups.length=0;
 }
+// Toggling a PointLight's visibility changes the scene's light count, which forces three.js to
+// recompile every lit material (a multi-frame hitch, worst on Quest and old GPUs). Cores keep
+// their light in the scene and only fade it, so collecting/unlocking an orb never recompiles.
+function setCoreShown(root:THREE.Object3D,shown:boolean){for(const child of root.children){if(child instanceof THREE.PointLight)child.intensity=shown?7:0;else child.visible=shown;}}
 function clearRoomObjectives(){
  for(const item of roomObjectivePickups){scene.remove(item.root);item.root.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});}
  for(const item of secretCachePickups){scene.remove(item.root);item.root.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});}
@@ -596,7 +601,7 @@ function addParkourRoute(room:IndustrialRoom){
  const orbit=new THREE.Mesh(new THREE.TorusGeometry(1.02,.018,6,36),new THREE.MeshBasicMaterial({color:room.variant===1?0xff6b35:0x8beeff,transparent:true,opacity:.8}));
  orbit.rotation.set(.72,.25,.2);root.add(orbit);
  const beacon=new THREE.PointLight(0x48d8ff,7,9);root.add(beacon);scene.add(root);
- const roomIndex=Number(room.id.split('-').pop())-1;root.visible=false;
+ const roomIndex=Number(room.id.split('-').pop())-1;setCoreShown(root,false);
  roomObjectivePickups.push({root,roomIndex,baseY:target.top+1.05,unlocked:false,collected:false});
  // Optional side-lane cache: break the kinetic gate at speed to reach a bonus route.
  const side=(room.variant+roomIndex)%2===0?-1:1,cacheX=side*10.55;
@@ -656,9 +661,9 @@ function updateExpedition(dt:number){
  for(const item of roomObjectivePickups){
    if(item.collected)continue;
    const roomAlive=enemies.some(e=>e.alive&&e.roomIndex===item.roomIndex),roomQueued=pendingExpeditionSpawns.some(p=>p.roomIndex===item.roomIndex);
-   if(!item.unlocked&&activatedRooms.has(item.roomIndex)&&!roomAlive&&!roomQueued){item.unlocked=true;item.root.visible=true;score+=180;note('ROOM '+(item.roomIndex+1)+' CLEAR // CORE RELEASED');sound(640,.16,'sine',.045);}
+   if(!item.unlocked&&activatedRooms.has(item.roomIndex)&&!roomAlive&&!roomQueued){item.unlocked=true;setCoreShown(item.root,true);score+=180;note('ROOM '+(item.roomIndex+1)+' CLEAR // CORE RELEASED');sound(640,.16,'sine',.045);}
    if(!item.unlocked)continue;
-   item.root.rotation.y+=dt*1.4;item.root.position.y=item.baseY+Math.sin(performance.now()*.0025+item.roomIndex)*.14;if(item.root.position.distanceTo(position)<1.85){item.collected=true;item.root.visible=false;expeditionUnbanked+=1;score+=350;ability=Math.min(100,ability+30);const door=expeditionDoors.find(d=>d.roomIndex===item.roomIndex);if(door&&!door.open){door.open=true;colliders.splice(colliders.indexOf(door.leftCollider),1);colliders.splice(colliders.indexOf(door.rightCollider),1);}note(item.roomIndex===3?'VAULT CORE // +1 DATA // +30 OVERDRIVE':'CORE SECURED // +1 DATA // +30 OVERDRIVE');sound(880,.2,'sine',.06);hud();}}
+   item.root.rotation.y+=dt*1.4;item.root.position.y=item.baseY+Math.sin(performance.now()*.0025+item.roomIndex)*.14;if(item.root.position.distanceTo(position)<1.85){item.collected=true;setCoreShown(item.root,false);expeditionUnbanked+=1;score+=350;ability=Math.min(100,ability+30);const door=expeditionDoors.find(d=>d.roomIndex===item.roomIndex);if(door&&!door.open){door.open=true;colliders.splice(colliders.indexOf(door.leftCollider),1);colliders.splice(colliders.indexOf(door.rightCollider),1);}note(item.roomIndex===3?'VAULT CORE // +1 DATA // +30 OVERDRIVE':'CORE SECURED // +1 DATA // +30 OVERDRIVE');sound(880,.2,'sine',.06);hud();}}
  for(const cache of secretCachePickups){if(cache.collected)continue;cache.root.rotation.y+=dt*1.6;cache.root.children[0].rotation.x+=dt*.8;cache.root.position.y=1.65+Math.sin(performance.now()*.002+cache.roomIndex)*.13;if(cache.root.position.distanceTo(position)<1.85){cache.collected=true;cache.root.visible=false;secretCacheFound=true;expeditionUnbanked+=cache.value;score+=500;ability=Math.min(100,ability+20);registerFlowTrick('SECRET SIGNAL',90);note('SECRET SIGNAL // +'+cache.value+' DATA');sound(1040,.2,'sine',.065);}}
   const beaconDistance=Math.hypot(position.x-expeditionLayout.extraction.x,position.z-expeditionLayout.extraction.z);
   const finalCore=roomObjectivePickups.find(p=>p.roomIndex===3),extractHeld=renderer.xr.isPresenting?beaconDistance<=3.6:keys.has('KeyE');if(!extracting&&extractHeld&&beaconDistance<=3.6&&finalCore?.collected){extracting=true;extractionProgress=0;note(renderer.xr.isPresenting?'EXTRACTION // HOLD POSITION':'HOLD E // SECURING EXTRACTION');}
@@ -723,9 +728,11 @@ function renderArchive(){
  const count=ACHIEVEMENTS.filter(item=>(career.achievements[item.id]||0)>0).length;$('#archive-summary').textContent=count+' / '+ACHIEVEMENTS.length+' milestones unlocked. Your latest successful Echo is '+(previousEcho?'saved locally and ready to replay.':'not recorded yet. Complete an extraction to create one.');
  $('#archive-achievements').innerHTML=ACHIEVEMENTS.map(item=>{const unlocked=(career.achievements[item.id]||0)>0;return '<div class="achievement '+(unlocked?'unlocked':'')+'"><b>'+(unlocked?'â—† ':'â—‡ ')+item.name+'</b><span>'+item.description+'</span></div>';}).join('');
 }
+const gauntletAbility:GauntletAbilityState={dashCooldown:0,energy:0,dashCost:FEEL.airDashAbilityCost,tethered:false,tetherCooldown:0,vr:false};
+function refreshFastHud(){const speed=Math.hypot(velocity.x,velocity.z);$('#speed').textContent=Math.round(speed).toString();if(!(mode==='trial'&&gauntletRun))$('#ability').textContent=mode==='expedition'?'CLIMB TO THE CYAN CORE':'COMBAT READY';}
 function updateObjective(){
  const alive=enemies.filter(e=>e.alive).length,total=enemies.length,cleared=total-alive;
- if(mode==='trial'){$('#extract-tracker').classList.add('hidden');if(gauntletRun&&gauntlet){const text=gauntletObjectiveText(gauntlet);$('#objective-title').textContent=text.title;$('#objective-copy').textContent=text.copy;}else{$('#objective-title').textContent='ECHO TIME TRIAL // CHECKPOINT '+Math.min(3,trialCheckpoint+1)+' / 3';$('#objective-copy').textContent='TIME '+trialTime.toFixed(1)+'s · '+(trialCheckpoint<3?'REACH CHECKPOINT '+(trialCheckpoint+1):'REACH THE FINISH GATE');}return;}
+ if(mode==='trial'){$('#extract-tracker').classList.add('hidden');if(gauntletRun&&gauntlet){gauntletAbility.dashCooldown=airDashCooldown;gauntletAbility.energy=ability;gauntletAbility.tethered=!!grapple;gauntletAbility.tetherCooldown=Math.max(0,grappleCD);gauntletAbility.vr=renderer.xr.isPresenting;const text=gauntletHud(gauntlet,Math.hypot(velocity.x,velocity.z),position.z,gauntletAbility);$('#objective-title').textContent=text.title;$('#objective-copy').textContent=text.copy;$('#ability').textContent=text.ability;}else{$('#objective-title').textContent='ECHO TIME TRIAL // CHECKPOINT '+Math.min(3,trialCheckpoint+1)+' / 3';$('#objective-copy').textContent='TIME '+trialTime.toFixed(1)+'s · '+(trialCheckpoint<3?'REACH CHECKPOINT '+(trialCheckpoint+1):'REACH THE FINISH GATE');}return;}
  if(mode==='expedition'&&expeditionLayout){$('#extract-tracker').querySelector('.extract-kicker')!.textContent='ROOM '+(expeditionRoom+1)+' / 4';$('#extract-tutorial').classList.toggle('hidden',extractionIntroRemaining<=0||extracting);const core=roomObjectivePickups.find(p=>p.roomIndex===expeditionRoom&&!p.collected);const roomRemaining=enemies.filter(e=>e.alive&&e.roomIndex===expeditionRoom).length+pendingExpeditionSpawns.filter(p=>p.roomIndex===expeditionRoom).length;const target=core?core.root.position:new THREE.Vector3(expeditionLayout.extraction.x,1.7,expeditionLayout.extraction.z);const targetDistance=Math.hypot(position.x-target.x,position.z-target.z);const extractionDistance=Math.hypot(position.x-expeditionLayout.extraction.x,position.z-expeditionLayout.extraction.z);$('#objective-title').textContent=extracting?'EXTRACTION IN PROGRESS':core&&!core.unlocked?'SECURITY LOCK // CLEAR ROOM':core?'ROOM CLEAR // REACH THE CORE':'BULKHEAD OPEN // ADVANCE';$('#objective-copy').textContent=extracting?'Keep holding E until the bar fills.':core&&!core.unlocked?'Break the encounter. '+roomRemaining+' hostiles remaining.':core?'Take the elevated route to secure the core.':'The route is clear. Move through the open bulkhead.';
   const dx=target.x-position.x,dz=target.z-position.z,targetAngle=Math.atan2(dx,-dz);let relative=targetAngle-yaw;while(relative>Math.PI)relative-=Math.PI*2;while(relative< -Math.PI)relative+=Math.PI*2;
   $('#extract-arrow').style.transform='rotate('+relative+'rad)';$('#extract-distance').textContent=targetDistance.toFixed(1)+' M';$('#extract-instruction').textContent=extracting?'HOLD E // BANKING DATA '+Math.min(100,Math.round(extractionProgress/1.35*100))+'%':core&&!core.unlocked?'CLEAR HOSTILES // '+roomRemaining+' REMAINING':core?'CLIMB // SECURE THE CYAN CORE':extractionDistance<=3.6?'HOLD E TO EXTRACT // STAY IN THE BEACON':'FOLLOW THE ARROW TO THE CYAN BEACON';$('#extract-progress').style.width=(extracting?Math.min(100,extractionProgress/1.35*100):0)+'%';$('#extract-tracker').classList.remove('hidden');$('#extract-tracker').classList.toggle('extract-near',targetDistance<=3.6);$('#extract-tracker').classList.toggle('extracting',extracting);return;}
@@ -733,7 +740,7 @@ function updateObjective(){
  $('#objective-title').textContent=mode==='training'?'MOVEMENT TRAINING':dailyRun?'DAILY CONTRACT // '+dailyContracts[dailyModifier].split(' // ')[0]:stage%4===0?'HAZARD SECTOR // OVERLOAD SWEEP':'SECTOR '+String(stage).padStart(2,'0')+' OBJECTIVE';
  $('#objective-copy').textContent=mode==='training'?'Practice movement. No enemies here.':(alive===0?'SECTOR CLEAR â€” NEXT SECTOR INCOMING':cleared+'/'+total+' CLEARED Â· '+alive+' HOSTILES REMAINING'+(stage%4===0?' Â· JUMP THE SWEEP':''))+(dailyRun?' Â· '+dailyContracts[dailyModifier].split(' // ')[1]:'');
 }
-function clearTrialCourse(){if(trialCourse){trialCourse.parent?.remove(trialCourse);trialCourse.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});trialCourse=null;}if(gauntlet){disposeGauntletRun(gauntlet,gauntletHost);gauntlet=null;}gauntletRun=false;}
+function clearTrialCourse(){if(trialCourse){trialCourse.parent?.remove(trialCourse);trialCourse.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});trialCourse=null;}if(gauntlet){disposeGauntletRun(gauntlet,gauntletHost);gauntlet=null;inrunControls.innerHTML=DEFAULT_CONTROLS;}gauntletRun=false;}
 function startTrial(){gauntletRun=false;$('#trial-route').textContent='INDUSTRIAL';lastRunWasTrial=true;lastRunWasExpedition=false;trainingRun=false;dailyRun=false;dailySession=false;trialStarted=false;trialSplits=[];trialHudLast=0;sectorClearStarted=false;sectorClearDelay=0;hitstopRemaining=0;slowMotionRemaining=0;hurtIFrames=0;grappleCD=0;airDashCooldown=0;overdrive=0;stage=1;score=0;kills=0;maxHp=100;hp=100;damageBoost=1;fireRateBoost=1;abilityRegen=8;combo=1;bestCombo=1;comboTime=0;flowChainCount=0;flowChainTimer=0;flowSustainTimer=0;distance=0;bestSpeed=0;ability=100;reloadTime=0;reloadWeapon=null;mag={ARC:12,BREACH:6,RAIL:4};reserve={ARC:120,BREACH:48,RAIL:32};trialTime=0;trialCheckpoint=0;clearTrialCourse();mode='trial';buildExpedition(getDailySeed()+'-INDUSTRIAL');
  // Time Attack is a pure movement course: remove combat and unlock every bulkhead.
  for(const enemy of enemies){foes.remove(enemy.root);disposeEnemy(enemy);}enemies=[];clearEnemyProjectiles();clearPickups();
@@ -741,13 +748,18 @@ function startTrial(){gauntletRun=false;$('#trial-route').textContent='INDUSTRIA
  expeditionDoors=[];clearRoomObjectives();clearKineticBarriers();pendingExpeditionSpawns=[];
  trialCourse=new THREE.Group();for(let i=0;i<TRIAL_CHECKPOINTS.length;i++){const z=TRIAL_CHECKPOINTS[i],ring=new THREE.Mesh(new THREE.TorusGeometry(2.25,.11,8,32),new THREE.MeshBasicMaterial({color:0x48d8ff,transparent:true,opacity:.95}));ring.position.set(0,2.2,z);trialCourse.add(ring);const gateMat=new THREE.MeshBasicMaterial({color:0x48d8ff,transparent:true,opacity:.75});const crossbar=new THREE.Mesh(new THREE.BoxGeometry(6.2,.12,.18),gateMat);crossbar.position.set(0,4.35,z);trialCourse.add(crossbar);for(const side of [-1,1]){const post=new THREE.Mesh(new THREE.BoxGeometry(.14,4.3,.18),gateMat);post.position.set(side*3.05,2.15,z);trialCourse.add(post);}}const finishMat=new THREE.MeshBasicMaterial({color:0xff8c4c,transparent:true,opacity:.95});const finish=new THREE.Mesh(new THREE.TorusGeometry(3,.13,8,36),finishMat);finish.position.set(0,2.4,TRIAL_FINISH_Z);trialCourse.add(finish);const finishBar=new THREE.Mesh(new THREE.BoxGeometry(6.4,.14,.2),finishMat);finishBar.position.set(0,5.45,TRIAL_FINISH_Z);trialCourse.add(finishBar);for(const side of [-1,1]){const post=new THREE.Mesh(new THREE.BoxGeometry(.16,5.6,.2),finishMat);post.position.set(side*3.1,2.65,TRIAL_FINISH_Z);trialCourse.add(post);}scene.add(trialCourse);trialPreviousPosition.copy(position);trialBestSplits=loadTrialSplits();$('#trial-best').textContent=trialBestTime>0?trialBestTime.toFixed(2)+'s':'â€”';ui('trial');note('TIME TRIAL // PASS ALL THREE GATES // BEAT YOUR ECHO');updateObjective();}
 const startInputKeys=['KeyW','KeyA','KeyS','KeyD','Space'] as const;
+const inrunControls=document.querySelector<HTMLElement>('.inrun-controls')!,DEFAULT_CONTROLS=inrunControls.innerHTML;
+const GAUNTLET_CONTROLS='<b>GAUNTLET</b><span>WASD move · Shift sprint · tap Shift at speed to slide</span><span>Space jump / air jump · C air dash · E tether (aim at a cyan node)</span><span>Quest: L-stick click sprint · R-grip dash · A/B tether · Esc/L-grip pause</span>';
 const gauntletHost:GauntletHost={
  get position(){return position;},get velocity(){return velocity;},get scene(){return scene;},get world(){return world;},get colliders(){return colliders;},
  getYaw:()=>yaw,
  hasStartInput:()=>document.pointerLockElement===canvas||startInputKeys.some(key=>keys.has(key)),
- placePlayer(p){position.copy(p);velocity.set(0,0,0);lastSafePosition.copy(position);playerRig.position.set(position.x,position.y-1.7,position.z);grounded=true;wasGrounded=true;coyote=FEEL.coyoteTime;airJumps=1;sliding=false;slideTime=0;slideCooldown=0;slideNeedsRelease=false;grapple=null;},
+ isGrounded:()=>grounded,
+ placePlayer(p,facing){position.copy(p);velocity.set(0,0,0);lastSafePosition.copy(position);playerRig.position.set(position.x,position.y-1.7,position.z);grounded=true;wasGrounded=true;coyote=FEEL.coyoteTime;airJumps=1;sliding=false;slideTime=0;slideCooldown=0;slideNeedsRelease=false;slideJumpCarry=0;airDashCarry=0;grapple=null;yaw=facing;pitch=-0.035;
+  // In VR the headset owns view yaw: rotate the rig so the player faces the course.
+  if(renderer.xr.isPresenting){const e=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ');playerRig.rotation.y=facing-e.y;}},
+ launch(vx,vy,vz){velocity.set(vx,vy,vz);grounded=false;coyote=0;airJumps=1;sliding=false;grapple=null;},
  note,sound,
- setObjective(title,copy){$('#objective-title').textContent=title;$('#objective-copy').textContent=copy;},
  showResult(r){$('#trial-medal').textContent=r.title;$('#trial-time').textContent=r.time;$('#trial-best').textContent=r.best;$('#trial-result-copy').textContent=r.copy;$('#trial-splits').innerHTML=r.splitsHtml;ui('trial-result');sound(880,.28,'sine',.07);},
 };
 function startGauntlet(){
@@ -760,10 +772,10 @@ function startGauntlet(){
  for(const enemy of enemies){foes.remove(enemy.root);disposeEnemy(enemy);}enemies=[];
  for(const child of [...world.children]){world.remove(child);child.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});}
  colliders.length=0;
- yaw=0;pitch=-0.035;
  gauntlet=startGauntletRun(gauntletHost);
- $('#trial-medal').textContent='THE GAUNTLET.';$('#trial-result-copy').textContent='Three gates. One finish. Find the fastest line.';
- $('#trial-route').textContent='GAUNTLET';$('#trial-best').textContent=gauntlet.bestTime>0?gauntlet.bestTime.toFixed(2)+'s':'—';mode='trial';gauntletRun=true;ui('trial');note('THE GAUNTLET // THREE CHECKPOINTS // FIND YOUR LINE');
+ inrunControls.innerHTML=GAUNTLET_CONTROLS;
+ $('#trial-medal').textContent='THE GAUNTLET.';$('#trial-result-copy').textContent='Four gates. Five sections. Cyan is the route, orange is the risk.';
+ $('#trial-route').textContent='GAUNTLET';$('#trial-best').textContent=gauntlet.bestTime>0?gauntlet.bestTime.toFixed(2)+'s':'—';mode='trial';gauntletRun=true;ui('trial');note('THE GAUNTLET // 5 SECTIONS // FIND YOUR LINE');updateObjective();
 }
 function updateTrial(dt:number){if(gauntletRun){if(gauntlet)updateGauntletRun(gauntlet,gauntletHost,dt);return;}
  if(!trialStarted){if(document.pointerLockElement===canvas||['KeyW','KeyA','KeyS','KeyD','Space'].some(key=>keys.has(key))){trialStarted=true;trialPreviousPosition.copy(position);note('TRIAL LIVE // BEAT YOUR PREVIOUS ECHO');}else return;}trialTime+=dt;updateEchoPlayback(dt);if(trialCheckpoint<TRIAL_CHECKPOINTS.length){const gateZ=TRIAL_CHECKPOINTS[trialCheckpoint],crossed=trialPreviousPosition.z>gateZ&&position.z<=gateZ,inside=Math.abs(position.x)<=3.15&&position.y>=.25&&position.y<=5.4;if(crossed&&inside){trialCheckpoint++;trialSplits.push(trialTime);const split=trialTime.toFixed(2)+'s',previousSplit=trialBestSplits[trialCheckpoint-1]||0,delta=previousSplit>0?' · PB '+(previousSplit-trialTime>=0?'+':'')+(previousSplit-trialTime).toFixed(2)+'s':'';note('CHECKPOINT '+trialCheckpoint+' / 3 // '+split+delta);sound(660+trialCheckpoint*100,.12,'sine',.05);}else if(crossed&&!inside){note('MISSED GATE // PASS THROUGH THE CYAN FRAME');}}else if(trialPreviousPosition.z>TRIAL_FINISH_Z&&position.z<=TRIAL_FINISH_Z&&Math.abs(position.x)<=3.6&&position.y>=.25&&position.y<=5.8)finishTrial();trialPreviousPosition.copy(position);if(trialTime-trialHudLast>=.1){trialHudLast=trialTime;updateObjective();}}
@@ -833,6 +845,8 @@ function shoot(){
  hud();
 }
 function reload(){if(reloadTime>0||mag[weapon]===weaponData[weapon].size||reserve[weapon]<=0)return;reloadWeapon=weapon;reloadTime=weaponData[weapon].reload;$('#ammo').classList.remove('ammo-low');$('#ammo').classList.add('reloading');note('RELOADING '+weaponData[weapon].name+' // '+weaponData[weapon].reload.toFixed(1)+' SEC');}
+const grapplePoint=new THREE.Vector3(),grappleEye=new THREE.Vector3(),grappleDir=new THREE.Vector3();
+function toggleGauntletTether(){if(mode!=='trial'||!gauntletRun||!gauntlet)return;if(grapple){grapple=null;grappleCD=Math.max(grappleCD,.6);note('TETHER RELEASED');return;}if(grappleCD>0){note('TETHER RECHARGING');return;}camera.getWorldPosition(grappleEye);camera.getWorldDirection(grappleDir);if(pickGauntletAnchor(gauntlet,grappleEye,grappleDir,grapplePoint)){grapple=grapplePoint;grappleCD=2;note('TETHER LOCKED // RELEASE LAUNCHES WHERE YOU LOOK');sound(680,.13,'sine',.045);}else note('NO ANCHOR // AIM AT A CYAN NODE');}
 function grappleStart(){if(grappleCD>0)return;const d=new THREE.Vector3();camera.getWorldDirection(d);ray.set(camera.position,d);ray.far=FEEL.grappleRange;let hit=ray.intersectObjects(world.children);if(!hit.length){const offsets=[new THREE.Vector3(FEEL.grappleAssistAngle,0,0),new THREE.Vector3(-FEEL.grappleAssistAngle,0,0),new THREE.Vector3(0,FEEL.grappleAssistAngle,0),new THREE.Vector3(0,-FEEL.grappleAssistAngle,0)];for(const offset of offsets){const assisted=d.clone().add(offset).normalize();ray.set(camera.position,assisted);hit=ray.intersectObjects(world.children);if(hit.length)break;}}if(hit.length){grapple=hit[0].point.clone();grappleCD=2;note('TETHER ACQUIRED');sound(680,.13,'sine',.045);}else note('NO GRAPPLE ANCHOR');}
 function enemyBlocked(x:number,z:number,y:number,radius:number,height:number){
  for(const c of colliders){
@@ -933,7 +947,7 @@ function depenetratePlayer():boolean{
 function movePlayer(dt:number){
  camera.getWorldDirection(forward);forward.y=0;forward.normalize();right.crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
  move.set(0,0,0);if(keys.has('KeyW'))move.add(forward);if(keys.has('KeyS'))move.sub(forward);if(keys.has('KeyD'))move.add(right);if(keys.has('KeyA'))move.sub(right);if(renderer.xr.isPresenting){move.addScaledVector(forward,-vrMoveY);move.addScaledVector(right,vrMoveX);}if(move.lengthSq())move.normalize();
- const sprint=keys.has('ShiftLeft')||keys.has('ShiftRight');
+ const sprint=keys.has('ShiftLeft')||keys.has('ShiftRight')||vrSprint;
  const hs=Math.hypot(velocity.x,velocity.z);
  // A slide is a deliberate momentum move, not simply a slower sprint.
  if(!sprint)slideNeedsRelease=false;
@@ -952,8 +966,16 @@ function movePlayer(dt:number){
  const speedNow=Math.hypot(velocity.x,velocity.z);
  if(speedNow>max){const scale=max/speedNow;velocity.x*=scale;velocity.z*=scale;}
  
+ if(grapple){
+   const gx=grapple.x-position.x,gy=grapple.y-position.y,gz=grapple.z-position.z,glen=Math.hypot(gx,gy,gz);
+   if(glen<2.1){
+     // Release launches along the horizontal view direction so the exit is predictable.
+     const hs=Math.max(Math.hypot(velocity.x,velocity.z),9.5);velocity.x=forward.x*hs;velocity.z=forward.z*hs;velocity.y=Math.max(velocity.y,3.2);
+     grapple=null;grappleCD=1.15;note('TETHER RELEASE // LAUNCH');
+   }else{velocity.x+=gx/glen*34*dt;velocity.y+=gy/glen*34*dt;velocity.z+=gz/glen*34*dt;}
+ }
  const postGrappleSpeed=Math.hypot(velocity.x,velocity.z);if(postGrappleSpeed>max){const scale=max/postGrappleSpeed;velocity.x*=scale;velocity.z*=scale;}
- if(!grounded)velocity.y-=(gauntletRun&&position.y<1?34:22)*dt;
+ if(!grounded)velocity.y-=(gauntletRun&&gauntlet&&position.y<gauntlet.course.layout.heavyGravityBelowY?34:22)*dt;
  if(jumpBuffer>0&&(grounded||coyote>0||wallrun>0||airJumps>0)){
    const airJump=!(grounded||coyote>0||wallrun>0);velocity.y=sliding?11.8:airJump?10.4:11.2;if(airJump)airJumps--;else airJumps=1;
    if(sliding){velocity.x*=FEEL.slideJumpMomentum;velocity.z*=FEEL.slideJumpMomentum;slideJumpCarry=FEEL.slideJumpCarryTime;sliding=false;slideCooldown=.3;}
@@ -998,7 +1020,7 @@ function movePlayer(dt:number){
  wasGrounded=grounded;
  if(position.y< -8)hurt(100);
  // Keep the player inside the actual arena walls, not an arbitrary 40m sub-area.
- if(mode==='expedition'&&expeditionLayout){position.x=clamp(position.x,-expeditionLayout.bounds.halfWidth+.5,expeditionLayout.bounds.halfWidth-.5);position.z=clamp(position.z,expeditionLayout.bounds.minZ+.5,expeditionLayout.bounds.maxZ-.5);}else if(gauntletRun){position.x=clamp(position.x,-5.5,5.5);position.z=clamp(position.z,-101,10);}else{position.x=clamp(position.x,-25.4,25.4);position.z=clamp(position.z,-25.4,25.4);}
+ if(mode==='expedition'&&expeditionLayout){position.x=clamp(position.x,-expeditionLayout.bounds.halfWidth+.5,expeditionLayout.bounds.halfWidth-.5);position.z=clamp(position.z,expeditionLayout.bounds.minZ+.5,expeditionLayout.bounds.maxZ-.5);}else if(gauntletRun&&gauntlet){const b=gauntlet.course.layout.bounds;position.x=clamp(position.x,b.minX,b.maxX);position.z=clamp(position.z,b.minZ,b.maxZ);}else{position.x=clamp(position.x,-25.4,25.4);position.z=clamp(position.z,-25.4,25.4);}
  if(flowChainTimer>0)flowChainTimer=Math.max(0,flowChainTimer-dt);else if(flowChainCount>0)flowChainCount=0;
  if(hurtIFrames>0)hurtIFrames=Math.max(0,hurtIFrames-dt);if(grappleCD>0)grappleCD-=dt;if(airDashCooldown>0)airDashCooldown=Math.max(0,airDashCooldown-dt);if(airDashCarry>0)airDashCarry=Math.max(0,airDashCarry-dt);if(airDashStyleTime>0)airDashStyleTime=Math.max(0,airDashStyleTime-dt);if(jumpBuffer>0)jumpBuffer-=dt;if(slideJumpCarry>0)slideJumpCarry=Math.max(0,slideJumpCarry-dt);if(fireCD>0)fireCD-=dt;
  if(playerShotLife>0){playerShotLife-=dt;if(playerShotLife<=0)playerShot.visible=false;}if(muzzleLife>0){muzzleLife-=dt;muzzleFlash.material.opacity=Math.max(0,muzzleLife/.055);if(muzzleLife<=0)muzzleFlash.visible=false;}
@@ -1021,8 +1043,7 @@ function movePlayer(dt:number){
  const lineStrength=clamp((speed-FEEL.speedLineStart)/(FEEL.speedLineFull-FEEL.speedLineStart),0,1),showLines=!reduced&&lineStrength>0;
  speedLines.visible=showLines;speedLineMaterial.opacity=showLines?lineStrength*FEEL.speedLineOpacity:0;
  if(showLines){const attr=speedLineGeometry.attributes.position as THREE.BufferAttribute;for(let i=0;i<speedLineCount;i++){const a=i/speedLineCount*Math.PI*2,drift=(walkPhase*FEEL.speedLineDrift+i*.137)%1,r=FEEL.speedLineInnerRadius+drift*FEEL.speedLineRadiusStep,len=FEEL.speedLineBaseLength+lineStrength*FEEL.speedLineMaxLength,dx=Math.cos(a),dy=Math.sin(a);attr.setXYZ(i*2,dx*r,dy*r,FEEL.speedLineDepth);attr.setXYZ(i*2+1,dx*(r+len),dy*(r+len),FEEL.speedLineDepth);}attr.needsUpdate=true;}
- $('#speed').textContent=Math.round(speed).toString();$('#combo').textContent='FLOW x'+combo.toFixed(1)+' Â· '+flowTierName();
- $('#ability').textContent=mode==='expedition'?'CLIMB TO THE CYAN CORE':'COMBAT READY';
+ 
 }
 function update(dt:number){
  if(mode!=='playing'&&mode!=='training'&&mode!=='expedition'&&mode!=='trial')return;
@@ -1038,30 +1059,34 @@ function frame(now:number){
  const dt=Math.min(.05,(now-last)/1000||0);last=now;
  if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){
    updateVRControls(dt);if(hitstopRemaining>0)hitstopRemaining=Math.max(0,hitstopRemaining-dt);else{if(slowMotionRemaining>0)slowMotionRemaining=Math.max(0,slowMotionRemaining-dt);if(sectorClearDelay>0)sectorClearDelay=Math.max(0,sectorClearDelay-dt);const timeScale=slowMotionRemaining>0?FEEL.slowMotionScale:1;acc+=dt*timeScale;let n=0;while(acc>=1/120&&n<8){update(1/120);acc-=1/120;n++;}}
-   uiAccumulator+=dt;if(uiAccumulator>=.1){uiAccumulator=0;const boss=enemies.find(e=>e.boss&&e.alive);if(boss){$('#bossbar').classList.remove('hidden');$('#bossfill').style.width=(100*boss.hp/boss.max)+'%';}else $('#bossbar').classList.add('hidden');updateObjective();hud();}
+   uiAccumulator+=dt;if(uiAccumulator>=.1){uiAccumulator=0;const boss=enemies.find(e=>e.boss&&e.alive);if(boss){$('#bossbar').classList.remove('hidden');$('#bossfill').style.width=(100*boss.hp/boss.max)+'%';}else $('#bossbar').classList.add('hidden');updateObjective();hud();refreshFastHud();}
  }
  renderer.render(scene,camera);
 }
 renderer.setAnimationLoop(frame);
 function aim(dx:number,dy:number){const sens=Number(($('#sens') as HTMLInputElement).value)||1;yaw-=dx*.0022*sens;pitch=clamp(pitch-dy*.0022*sens,-1.48,1.48);}
-function updateVRControls(dt:number){vrMoveX=0;vrMoveY=0;if(!renderer.xr.isPresenting)return;const session=renderer.xr.getSession();for(const source of session?.inputSources??[]){const pad=source.gamepad;if(!pad)continue;const axes=pad.axes,primary=Math.abs(axes[0]||0)+Math.abs(axes[1]||0)>.02?0:2,x=axes[primary]||0,y=axes[primary+1]||0;if(source.handedness==='left'){vrMoveX=Math.abs(x)>.16?x:0;vrMoveY=Math.abs(y)>.16?y:0;}else if(source.handedness==='right'&&Math.abs(x)>.68&&vrTurnCooldown<=0){playerRig.rotation.y-=Math.sign(x)*Math.PI/6;vrTurnCooldown=.28;}}vrTurnCooldown=Math.max(0,vrTurnCooldown-dt);}
+function updateVRControls(dt:number){vrMoveX=0;vrMoveY=0;vrSprint=false;if(!renderer.xr.isPresenting)return;const session=renderer.xr.getSession();for(const source of session?.inputSources??[]){const pad=source.gamepad;if(!pad)continue;const axes=pad.axes,primary=Math.abs(axes[0]||0)+Math.abs(axes[1]||0)>.02?0:2,x=axes[primary]||0,y=axes[primary+1]||0;if(source.handedness==='left'){vrMoveX=Math.abs(x)>.16?x:0;vrMoveY=Math.abs(y)>.16?y:0;if(gauntletRun)vrSprint=!!pad.buttons[3]?.pressed;}else if(source.handedness==='right'&&gauntletRun){const tether=!!(pad.buttons[4]?.pressed||pad.buttons[5]?.pressed);if(tether&&!vrTetherHeld)toggleGauntletTether();vrTetherHeld=tether;}if(source.handedness==='right'&&Math.abs(x)>.68&&vrTurnCooldown<=0){playerRig.rotation.y-=Math.sign(x)*Math.PI/6;vrTurnCooldown=.28;}}vrTurnCooldown=Math.max(0,vrTurnCooldown-dt);}
 canvas.addEventListener('click',()=>{if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){if(document.pointerLockElement!==canvas)canvas.requestPointerLock();}});
 document.addEventListener('pointerlockchange',()=>$('#hint').classList.toggle('hidden',document.pointerLockElement===canvas||!(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial')));
 document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas)aim(e.movementX,e.movementY);});
-document.addEventListener('keydown',e=>{if(e.code==='Escape'){if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){resumeMode=mode;ui('paused');}else if(mode==='paused')ui(resumeMode);return;}keys.add(e.code);if(e.repeat)return;if(e.code==='Space'){e.preventDefault();jumpBuffer=FEEL.jumpBufferTime;}if(e.code==='KeyR')reload();if(e.code==='Digit1'||e.code==='Numpad1')weapon='ARC';if(e.code==='Digit2'||e.code==='Numpad2')weapon='BREACH';if(e.code==='Digit3'||e.code==='Numpad3')weapon='RAIL';hud();});
+document.addEventListener('keydown',e=>{if(e.code==='Escape'){if(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial'){resumeMode=mode;ui('paused');}else if(mode==='paused')ui(resumeMode);return;}keys.add(e.code);if(e.repeat)return;if(e.code==='Space'){e.preventDefault();jumpBuffer=FEEL.jumpBufferTime;}if(mode==='trial'&&gauntletRun){if(e.code==='KeyC')airDash();if(e.code==='KeyE')toggleGauntletTether();}if(e.code==='KeyR')reload();if(e.code==='Digit1'||e.code==='Numpad1')weapon='ARC';if(e.code==='Digit2'||e.code==='Numpad2')weapon='BREACH';if(e.code==='Digit3'||e.code==='Numpad3')weapon='RAIL';hud();});
 document.addEventListener('keyup',e=>keys.delete(e.code));document.addEventListener('mousedown',e=>{if(e.button===0&&document.pointerLockElement===canvas)shoot();});document.addEventListener('visibilitychange',()=>{if(document.hidden&&(mode==='playing'||mode==='training'||mode==='expedition'||mode==='trial')){resumeMode=mode;ui('paused');}});
 window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b=>b.addEventListener('click',()=>{const a=b.dataset.action;if(a==='play')startExpedition();if(a==='gauntlet')startGauntlet();if(a==='trial')startTrial();if(a==='retry-trial'){if(gauntletRun)startGauntlet();else startTrial();}if(a==='next-expedition')startExpedition(false);if(a==='daily')startExpedition(true);if(a==='training')start(true);if(a==='resume')ui(resumeMode);if(a==='restart'){if(gauntletRun)startGauntlet();else if(lastRunWasTrial)startTrial();else if(lastRunWasExpedition)startExpedition(lastRunWasDailyExpedition,currentExpeditionSeed);else start(trainingRun,dailySession);}if(a==='retry'){if(gauntletRun)startGauntlet();else if(lastRunWasTrial)startTrial();else if(lastRunWasExpedition)startExpedition(lastRunWasDailyExpedition,currentExpeditionSeed);else start(trainingRun,dailySession);}if(a==='upgrade-damage')nextStage('damage');if(a==='upgrade-fire')nextStage('fire');if(a==='upgrade-health')nextStage('health');if(a==='upgrade-ability')nextStage('ability');if(a==='menu'){clearTrialCourse();ui('menu');}if(a==='settings'){settingsReturn=mode;ui('settings');}if(a==='settings-back'){baseFov=Number(($('#fov') as HTMLInputElement).value);camera.fov=baseFov;camera.updateProjectionMatrix();localStorage.setItem('flowstate-settings-v1',JSON.stringify({sens:($('#sens') as HTMLInputElement).value,fov:baseFov,quality:($('#quality') as HTMLSelectElement).value,motion:($('#motion') as HTMLInputElement).checked}));ui(settingsReturn);}if(a==='archive'){renderArchive();ui('archive');}if(a==='research'){renderResearch();ui('research');}if(a==='stats'){const rows=[['RUNS',save.runs],['BEST STAGE',save.highestStage],['BEST SCORE',save.highestScore],['TOTAL KILLS',save.kills],['DISTANCE',save.distance+' m'],['BEST COMBO','x'+save.longestCombo.toFixed(1)],['TOP SPEED',save.highestSpeed.toFixed(1)+' m/s'],['BOSSES',save.bossesDefeated]];$('#statgrid').innerHTML=rows.map(([k,v])=>'<div class="stat"><small>'+k+'</small><b>'+v+'</b></div>').join('');ui('stats');}}));
 $('#research-modules-list').addEventListener('click',event=>{const button=(event.target as HTMLElement).closest<HTMLButtonElement>('[data-module-purchase]');if(button)purchaseResearchModule(button.dataset.modulePurchase||'');});
 function applyGraphicsQuality(q:string){
- const pixelCap=q==='high'?1.75:q==='low'?1:1.35;
+ const pixelCap=q==='low'?1:1.25; // hard cap for old desktop GPUs and Quest Browser
  renderer.setPixelRatio(Math.min(devicePixelRatio,pixelCap));
- renderer.shadowMap.enabled=q==='high';
+ renderer.shadowMap.enabled=false; // shadows stay off on every preset
  const shadowSize=q==='high'?1536:1024;
  sun.shadow.mapSize.set(shadowSize,shadowSize);sun.shadow.needsUpdate=true;
 }
 ($('#quality') as HTMLSelectElement).addEventListener('change',e=>applyGraphicsQuality((e.target as HTMLSelectElement).value));
 try{const pref=JSON.parse(localStorage.getItem('flowstate-settings-v1')||'{}');if(pref.sens)($('#sens') as HTMLInputElement).value=String(pref.sens);if(pref.fov){baseFov=Number(pref.fov);camera.fov=baseFov;camera.updateProjectionMatrix();($('#fov') as HTMLInputElement).value=String(baseFov);}const memory=(navigator as Navigator&{deviceMemory?:number}).deviceMemory||8;const recommended=(navigator.hardwareConcurrency||8)<=4||memory<=4?'low':'medium';const quality=pref.quality||recommended;($('#quality') as HTMLSelectElement).value=quality;applyGraphicsQuality(quality);if(pref.motion!==undefined)($('#motion') as HTMLInputElement).checked=!!pref.motion;}catch{}
+// Dev-only hook for automated headless course runs (stripped from production builds).
+if(import.meta.env.DEV){const debug={state:()=>({mode,x:position.x,y:position.y,z:position.z,vx:velocity.x,vy:velocity.y,vz:velocity.z,grounded,sliding,ability,grapple:!!grapple,yaw,time:gauntlet?.time??0,checkpoint:gauntlet?.checkpoint??0,respawns:gauntlet?.respawns??0,started:gauntlet?.started??false,title:$('#objective-title').textContent,copy:$('#objective-copy').textContent,abilityText:$('#ability').textContent,notice:$('#notice').textContent}),setView:(y:number,p:number)=>{yaw=y;pitch=p;},teleport:(x:number,y:number,z:number)=>{position.set(x,y,z);velocity.set(0,0,0);lastSafePosition.copy(position);}};(window as unknown as {__flowstate:unknown}).__flowstate=debug;
+ // DOM bridge so isolated-world automation can drive it: set data-fs-cmd, dispatch 'fs-cmd', read data-fs-out.
+ document.addEventListener('fs-cmd',()=>{const cmd=JSON.parse(document.body.dataset.fsCmd||'{}');if(cmd.view)debug.setView(cmd.view[0],cmd.view[1]);if(cmd.teleport)debug.teleport(cmd.teleport[0],cmd.teleport[1],cmd.teleport[2]);document.body.dataset.fsOut=JSON.stringify(debug.state());});}
 arenaInit();
 function arenaInit(){mode='menu';buildArena();ui('menu');}
 

@@ -1,181 +1,549 @@
+/*
+ * ============================================================================
+ * FLOWSTATE GAUNTLET V3 — JUMP LIMITS (derived, not guessed)
+ * ============================================================================
+ * Source: main.ts movePlayer() + src/config.ts FEEL, simulated at the fixed
+ * 1/120 s step (see GauntletLimits.ts for the full table and the checker).
+ *
+ *   gravity 22 m/s² · ground jump vy 11.2 · slide jump vy 11.8 · air jump vy 10.4
+ *   speed caps: walk 9.5 · sprint 12.5 · slide 14 (0.82 s) · slide-jump carry 15.5 (0.18 s)
+ *   air dash: +6.5 m/s along view, cap 15.5 for 0.16 s, vy = max(vy, 1.0)
+ *     (the dash's real value is the fall-cancel: ~0.26 s of extra hang)
+ *   tether: 34 m/s² pull toward anchor, range 38 m, releases inside 2.1 m;
+ *     Gauntlet release launches along view at max(speed, 9.5) with vy >= 3.2
+ *   No step-up: any ledge > 0.04 m above the feet blocks horizontal movement.
+ *   No fall damage in trial mode.
+ *
+ *   Edge-to-edge gap (m) clearable at equal height / max feet rise (m):
+ *     plain jump (walk 9.5)     9.8 m    rise 2.90
+ *     sprint jump (12.5)       12.9 m    rise 2.90
+ *     slide jump               14.0 m    rise 3.21
+ *     sprint jump + air dash   16.8 m    rise 2.90
+ *     sprint jump + air jump   24.8 m    rise 5.40
+ *     slide jump + air jump    26.0 m    rise 5.72
+ *     sprint + air jump + dash 28.7 m    rise 5.40
+ *     tether                   anchor-limited: release ~3.7 m below the anchor,
+ *                              peak ~0.5-1.5 m below it, lands 11-16 m past it
+ *   Drops (sprint jump): -2 m → 14.8 m · -4 m → 16.4 m · -6 m → 17.7 m · -10 m → 20.0 m
+ *   Max drop: unlimited (no fall damage); horizontal speed is kept on landing.
+ *
+ *   Placement rule: every link's gap <= 0.9 × the simulated limit for its
+ *   declared move (`npm run check:gauntlet` enforces this and simulates every
+ *   launch pad flight). The controller adds ~0.7 m of edge overhang on top.
+ * ============================================================================
+ */
 import * as THREE from 'three';
+import type { DeckRect, Move, PadSpec } from './GauntletLimits';
 
-export interface CourseCollider {
-  bounds: THREE.Box3;
-  kind: 'platform' | 'wall' | 'obstacle';
-}
+export type DeckKind = 'main' | 'safe' | 'risk' | 'recovery';
+export type DeckStyle = 'slab' | 'pylon' | 'beam';
+export interface CourseDeck extends DeckRect { section: number; kind: DeckKind; thickness: number; style: DeckStyle }
+export interface CourseLink { from: string; to: string; move: Move | 'grapple' | 'pad'; line: 'safe' | 'fast' | 'recovery'; note?: string }
+export interface CoursePad extends PadSpec { id: string; target: string; radius: number }
+export interface CourseAnchor { id: string; x: number; y: number; z: number }
+export interface CourseObstacle { x0: number; x1: number; z0: number; z1: number; bottom: number; top: number }
+export interface CourseCollider { bounds: THREE.Box3; kind: 'platform' | 'wall' | 'obstacle' }
 export interface CourseCheckpoint {
   id: number;
   position: THREE.Vector3;
   halfWidth: number;
   minHeight: number;
   maxHeight: number;
+  /** Explicit safe respawn: eye position on the checkpoint deck, and facing. */
+  respawn: THREE.Vector3;
+  respawnYaw: number;
 }
+export interface CourseSection { name: string; setPiece: string; zStart: number; zEnd: number }
+
+export interface GauntletLayout {
+  id: string;
+  decks: CourseDeck[];
+  obstacles: CourseObstacle[];
+  links: CourseLink[];
+  pads: CoursePad[];
+  anchors: CourseAnchor[];
+  checkpoints: { z: number; deck: string; halfWidth: number; respawnZ: number }[];
+  finish: { z: number; deck: string; halfWidth: number };
+  start: { x: number; z: number; deck: string; yaw: number };
+  sections: CourseSection[];
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  voidY: number;
+  heavyGravityBelowY: number;
+}
+
+const deck = (id: string, section: number, kind: DeckKind, x0: number, x1: number, z0: number, z1: number, top: number,
+  style: DeckStyle = 'slab', thickness = 0.6): CourseDeck => ({ id, section, kind, x0, x1, z0, z1, top, style, thickness });
+
+/**
+ * Route: travel is toward -Z. Five sections, each with a safe/slow line (cyan)
+ * and a fast/high-risk line (orange), lower recovery decks with launch pads
+ * that return the runner to the route for a time cost instead of a restart.
+ */
+export const GAUNTLET_LAYOUT: GauntletLayout = {
+  id: 'gauntlet-v3-5s',
+  decks: [
+    // 01 LAUNCH GANTRY — build speed under the gantries, first air-jump decision.
+    deck('start', 0, 'main', -5, 5, 8, -18, 0),
+    deck('s1_a', 0, 'safe', -12, -6, -24, -32, 0.8),
+    deck('s1_b', 0, 'safe', -17, -11, -37, -47, 1.6),
+    deck('s1_c', 0, 'safe', -17, -11, -51, -60, 1.5),
+    deck('s1_beam', 0, 'risk', 1.4, 3.4, -35, -52, 1.5, 'beam'),
+    deck('s1_service', 0, 'recovery', -17, 7, -22, -54, -3.5),
+    deck('plaza', 0, 'main', -6, 6, -58, -74, 1.5),
+    // 02 COOLANT PYLONS — zig-zag pylon caps (technical) vs the narrow pipe rack.
+    deck('p1', 1, 'safe', -9.7, -6.3, -79, -82.4, 2.2, 'pylon'),
+    deck('p2', 1, 'safe', -1.7, 1.7, -87, -90.4, 2.9, 'pylon'),
+    deck('p3', 1, 'safe', -10.2, -6.8, -95, -98.4, 3.6, 'pylon'),
+    deck('p4', 1, 'safe', -2.2, 1.2, -103, -106.4, 4.3, 'pylon'),
+    deck('p5', 1, 'safe', -10.2, -6.8, -111, -114.4, 4.3, 'pylon'),
+    deck('p6', 1, 'safe', -3.7, -0.3, -119, -122.4, 3.6, 'pylon'),
+    deck('rack', 1, 'risk', 3.6, 5.2, -86, -117, 5.0, 'beam'),
+    deck('basin2a', 1, 'recovery', -13, 8, -78, -100, -4),
+    deck('ledge2', 1, 'recovery', -13, -9, -101.5, -107, 3.6),
+    deck('basin2b', 1, 'recovery', -10, 8, -106, -125, -4),
+    deck('pump', 1, 'main', -6, 6, -128, -150, 3),
+    // 03 REACTOR CHASM — dramatic vertical transfer: lift tower (safe) vs crane tether (risk).
+    deck('ledge3', 2, 'safe', -13, -3, -157.5, -166, 8),
+    deck('chasm', 2, 'recovery', -13, 8, -152, -171, -4),
+    deck('crane', 2, 'main', -6, 6, -172, -190, 12),
+    // 04 CASCADE SPILLWAY — 10 m speed-keeping drop (risk) vs zig-zag terraces; then flow gaps.
+    deck('t1', 3, 'safe', -14, -8, -194, -204, 9.5),
+    deck('t2', 3, 'safe', -4, 2, -208, -218, 7),
+    deck('t3', 3, 'safe', -14, -8, -222, -232, 4.5),
+    deck('t4', 3, 'safe', -4, 2, -236, -246, 2),
+    deck('spill', 3, 'risk', 3, 6, -204, -240, 2, 'beam'),
+    deck('basin4a', 3, 'recovery', -16, 8, -193, -247, -4),
+    deck('run4', 3, 'main', -6, 6, -250, -262, 0),
+    deck('fa', 3, 'main', -5, 5, -270, -280, 0),
+    deck('basin4b', 3, 'recovery', -8, 8, -264, -286, -5),
+    deck('fb', 3, 'main', -6, 6, -288, -300, 0),
+    // 05 EXHAUST RUN — the big send (air jump + dash, or tether + air jump) vs the left stairs.
+    deck('e1', 4, 'safe', -13, -7, -306, -316, 1),
+    deck('e2', 4, 'safe', -17, -11, -321, -331, 2),
+    deck('e3', 4, 'safe', -13, -6, -338, -346, 5.5),
+    deck('x1', 4, 'risk', 1.5, 3.5, -314, -326, 1.5, 'beam'),
+    deck('basin5', 4, 'recovery', -14, 8, -303, -345, -4),
+    deck('finish', 4, 'main', -7, 7, -351, -372, 2),
+  ],
+  obstacles: [
+    // Pipe-rack hurdle: hop it or lose all speed on a 1.6 m beam.
+    { x0: 3.5, x1: 5.3, z0: -101, z1: -101.6, bottom: 5.0, top: 5.75 },
+  ],
+  links: [
+    { from: 'start', to: 's1_a', move: 'sprint', line: 'safe' },
+    { from: 's1_a', to: 's1_b', move: 'sprint', line: 'safe' },
+    { from: 's1_b', to: 's1_c', move: 'sprint', line: 'safe' },
+    { from: 's1_c', to: 'plaza', move: 'sprint', line: 'safe' },
+    { from: 'start', to: 's1_beam', move: 'airjump', line: 'fast', note: '17 m rising gap: single jumps fall short' },
+    { from: 's1_beam', to: 'plaza', move: 'sprint', line: 'fast' },
+    { from: 'plaza', to: 'p1', move: 'sprint', line: 'safe' },
+    { from: 'p1', to: 'p2', move: 'sprint', line: 'safe' },
+    { from: 'p2', to: 'p3', move: 'sprint', line: 'safe' },
+    { from: 'p3', to: 'p4', move: 'sprint', line: 'safe' },
+    { from: 'p4', to: 'p5', move: 'sprint', line: 'safe' },
+    { from: 'p5', to: 'p6', move: 'sprint', line: 'safe' },
+    { from: 'p6', to: 'pump', move: 'sprint', line: 'safe' },
+    { from: 'plaza', to: 'rack', move: 'airjump', line: 'fast', note: '+3.5 m: needs the air jump' },
+    { from: 'rack', to: 'pump', move: 'sprint', line: 'fast' },
+    { from: 'ledge2', to: 'p5', move: 'sprint', line: 'recovery' },
+    { from: 'pump', to: 'crane', move: 'grapple', line: 'fast', note: 'tether A3 from the lip, +9 m' },
+    { from: 'crane', to: 't1', move: 'sprint', line: 'safe' },
+    { from: 't1', to: 't2', move: 'sprint', line: 'safe' },
+    { from: 't2', to: 't3', move: 'sprint', line: 'safe' },
+    { from: 't3', to: 't4', move: 'sprint', line: 'safe' },
+    { from: 't4', to: 'run4', move: 'sprint', line: 'safe' },
+    { from: 'crane', to: 'spill', move: 'sprint', line: 'fast', note: '-10 m drop, carry full speed' },
+    { from: 'spill', to: 'run4', move: 'sprint', line: 'fast' },
+    { from: 'run4', to: 'fa', move: 'sprint', line: 'safe' },
+    { from: 'fa', to: 'fb', move: 'sprint', line: 'safe' },
+    { from: 'fb', to: 'e1', move: 'sprint', line: 'safe' },
+    { from: 'e1', to: 'e2', move: 'sprint', line: 'safe' },
+    { from: 'e2', to: 'e3', move: 'pad', line: 'safe', note: 'service lift (or double jump)' },
+    { from: 'e3', to: 'finish', move: 'sprint', line: 'safe' },
+    { from: 'fb', to: 'x1', move: 'airjump', line: 'fast' },
+    { from: 'x1', to: 'finish', move: 'airdash', line: 'fast', note: '25 m send: air jump + dash, or tether A5 + air jump' },
+  ],
+  pads: [
+    // Safe lift tower in the chasm (slow: long hang, low push).
+    { id: 'lift_a', target: 'ledge3', x: -4.6, z: -148.6, top: 3, vy: 21, push: 6.5, dirX: 0, dirZ: -1, radius: 1.1 },
+    { id: 'lift_b', target: 'crane', x: -10.2, z: -164.6, top: 8, vy: 18, push: 8, dirX: 0.6, dirZ: -0.8, radius: 1.1 },
+    // Recovery lifts: return to the route, never ahead of it.
+    { id: 'rec1', target: 'plaza', x: 0, z: -50.5, top: -3.5, vy: 16, push: 9, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'rec2a', target: 'ledge2', x: -11.8, z: -97.5, top: -4, vy: 19, push: 5, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'rec2b', target: 'pump', x: 3, z: -123, top: -4, vy: 19, push: 6, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'rec3', target: 'ledge3', x: -7.5, z: -153.4, top: -4, vy: 24, push: 4, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'rec4a', target: 'run4', x: 4, z: -245.4, top: -4, vy: 15, push: 7, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'rec4b', target: 'fa', x: 0, z: -265.6, top: -5, vy: 16, push: 7, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'rec4c', target: 'fb', x: 0, z: -284.4, top: -5, vy: 16, push: 7, dirX: 0, dirZ: -1, radius: 1.2 },
+    { id: 'lift_e', target: 'e3', x: -14, z: -329.6, top: 2, vy: 17, push: 8, dirX: 0.3, dirZ: -0.954, radius: 1.1 },
+    { id: 'rec5', target: 'finish', x: 2, z: -341, top: -4, vy: 19, push: 9.5, dirX: 0, dirZ: -1, radius: 1.2 },
+  ],
+  anchors: [
+    { id: 'A3', x: 0, y: 18, z: -166 },   // 16 m past the pump-deck lip, 15 m above it
+    { id: 'A5', x: 2.5, y: 10, z: -340 }, // 14 m past the x1 beam, 8.5 m above it
+  ],
+  checkpoints: [
+    { z: -70, deck: 'plaza', halfWidth: 6.6, respawnZ: -62 },
+    { z: -146, deck: 'pump', halfWidth: 6.6, respawnZ: -134 },
+    { z: -186, deck: 'crane', halfWidth: 6.6, respawnZ: -176 },
+    { z: -297, deck: 'fb', halfWidth: 6.6, respawnZ: -291 },
+  ],
+  finish: { z: -366, deck: 'finish', halfWidth: 7.6 },
+  start: { x: 0, z: 5, deck: 'start', yaw: 0 },
+  sections: [
+    { name: 'LAUNCH GANTRY', setPiece: 'gantry portals + launch collar', zStart: 10, zEnd: -74 },
+    { name: 'COOLANT PYLONS', setPiece: 'pylon field + pipe rack', zStart: -74, zEnd: -150 },
+    { name: 'REACTOR CHASM', setPiece: 'crane gantry over the reactor well', zStart: -150, zEnd: -190 },
+    { name: 'CASCADE SPILLWAY', setPiece: 'dam wall + spillway terraces', zStart: -190, zEnd: -300 },
+    { name: 'EXHAUST RUN', setPiece: 'exhaust stacks + finish arch', zStart: -300, zEnd: -380 },
+  ],
+  bounds: { minX: -18, maxX: 11, minZ: -380, maxZ: 10 },
+  voidY: -18,
+  heavyGravityBelowY: -7.5,
+};
+
+// ---------------------------------------------------------------------------
+// Runtime course
+// ---------------------------------------------------------------------------
 export interface GauntletCourse {
+  layout: GauntletLayout;
   root: THREE.Group;
   colliders: CourseCollider[];
   checkpoints: CourseCheckpoint[];
-  finishZ: number;
+  finish: { position: THREE.Vector3; halfWidth: number; minHeight: number; maxHeight: number };
+  pads: CoursePad[];
+  anchors: THREE.Vector3[];
   start: THREE.Vector3;
-  length: number;
+  startYaw: number;
+  /** Recolour gate frames so the next gate reads brightest. */
+  setNextGate(index: number): void;
+  dispose(): void;
 }
 
+// Shared, never-disposed resources: rebuilding the course reuses GPU programs.
+const COLOR = { navy: 0x0b121b, graphite: 0x1a2430, steel: 0x2b3a48, deck: 0x1d2935, cyan: 0x3fd0f2, orange: 0xe17430 };
 const MAT = {
-  deck: new THREE.MeshStandardMaterial({ color: 0x263744, roughness: 0.48, metalness: 0.62 }),
-  side: new THREE.MeshStandardMaterial({ color: 0x111c27, roughness: 0.58, metalness: 0.72 }),
-  edge: new THREE.MeshStandardMaterial({ color: 0x536a78, roughness: 0.4, metalness: 0.72 }),
-  orange: new THREE.MeshStandardMaterial({ color: 0xe17430, emissive: 0x6b2c0c, emissiveIntensity: 0.72, roughness: 0.34, metalness: 0.35 }),
-  cyan: new THREE.MeshStandardMaterial({ color: 0x48d8ff, emissive: 0x0b526a, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.28 }),
-  glass: new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
-  black: new THREE.MeshStandardMaterial({ color: 0x080e15, roughness: 0.72, metalness: 0.3 }),
+  deck: new THREE.MeshStandardMaterial({ color: COLOR.deck, roughness: 0.7, metalness: 0.45, envMapIntensity: 0.35 }),
+  deckSide: new THREE.MeshStandardMaterial({ color: 0x111a24, roughness: 0.8, metalness: 0.5, envMapIntensity: 0.3 }),
+  recovery: new THREE.MeshStandardMaterial({ color: 0x151e28, roughness: 0.85, metalness: 0.35, envMapIntensity: 0.25 }),
+  steel: new THREE.MeshStandardMaterial({ color: COLOR.steel, roughness: 0.55, metalness: 0.7, envMapIntensity: 0.4 }),
+  structure: new THREE.MeshStandardMaterial({ color: 0x141d27, roughness: 0.75, metalness: 0.55, envMapIntensity: 0.3 }),
+  distant: new THREE.MeshStandardMaterial({ color: 0x0e1620, roughness: 0.9, metalness: 0.3, envMapIntensity: 0.2 }),
+  seam: new THREE.MeshBasicMaterial({ color: 0x0a1118 }),
+  cyan: new THREE.MeshBasicMaterial({ color: COLOR.cyan }),
+  cyanDim: new THREE.MeshBasicMaterial({ color: 0x1b6c84 }),
+  orange: new THREE.MeshBasicMaterial({ color: COLOR.orange }),
+  orangeDim: new THREE.MeshBasicMaterial({ color: 0x7a3a16 }),
+  recoveryEdge: new THREE.MeshBasicMaterial({ color: 0x2a4656 }),
+  gate: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  pad: new THREE.MeshBasicMaterial({ color: 0x2fb6d8, transparent: true, opacity: 0.55, depthWrite: false }),
 };
+const GEO = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
+  anchor: new THREE.OctahedronGeometry(0.55, 0),
+  ring: new THREE.TorusGeometry(1, 0.06, 6, 28),
+  disc: new THREE.CylinderGeometry(1, 1, 0.06, 20),
+  collar: new THREE.TorusGeometry(8.6, 0.55, 8, 40),
+  collarLine: new THREE.TorusGeometry(8.0, 0.07, 6, 48),
+  well: new THREE.TorusGeometry(11, 0.45, 8, 48),
+  wellInner: new THREE.TorusGeometry(7, 0.18, 6, 40),
+};
+let floorGrid: THREE.GridHelper | null = null;
+const GATE_ACTIVE = new THREE.Color(COLOR.cyan), GATE_IDLE = new THREE.Color(0x1b5566), GATE_DONE = new THREE.Color(0x24333f);
+const FINISH_COLOR = new THREE.Color(COLOR.cyan);
 
-function box(root: THREE.Group, colliders: CourseCollider[], x: number, y: number, z: number,
-  sx: number, sy: number, sz: number, material: THREE.Material, kind: CourseCollider['kind'] = 'platform',
-  solid = true): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), material);
-  mesh.position.set(x, y, z);
-  root.add(mesh);
-  if (solid) colliders.push({ bounds: new THREE.Box3().setFromCenterAndSize(mesh.position, new THREE.Vector3(sx, sy, sz)), kind });
-  return mesh;
-}
-function beam(root: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THREE.Material): THREE.Mesh {
-  const delta = b.clone().sub(a);
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 6), material);
-  mesh.position.copy(a).add(b).multiplyScalar(0.5);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
-  root.add(mesh);
-  return mesh;
-}
-function gate(root: THREE.Group, z: number, finish = false): void {
-  const color = finish ? MAT.orange : MAT.cyan;
-  const width = finish ? 8.5 : 9.2;
-  const height = finish ? 6.1 : 5.2;
-  for (const side of [-1, 1]) {
-    box(root, [], side * width / 2, height / 2, z, 0.2, height, 0.24, color, 'obstacle', false);
+/** Accumulates transforms per material and emits one InstancedMesh per material. */
+class Batch {
+  private readonly items = new Map<THREE.Material, THREE.Matrix4[]>();
+  private readonly dummy = new THREE.Object3D();
+  constructor(private readonly geometry: THREE.BufferGeometry) {}
+  add(material: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, rx = 0, ry = 0, rz = 0): void {
+    const d = this.dummy;
+    d.position.set(x, y, z); d.scale.set(sx, sy, sz); d.rotation.set(rx, ry, rz); d.updateMatrix();
+    let list = this.items.get(material);
+    if (!list) { list = []; this.items.set(material, list); }
+    list.push(d.matrix.clone());
   }
-  box(root, [], 0, height, z, width, 0.18, 0.24, color, 'obstacle', false);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(finish ? 3.0 : 3.15, finish ? 0.13 : 0.11, 8, 48),
-    new THREE.MeshBasicMaterial({ color: finish ? 0xe17430 : 0x48d8ff, transparent: true, opacity: 0.86 }));
-  ring.position.set(0, finish ? 2.8 : 2.55, z);
-  root.add(ring);
+  /** Box between two points with a square cross-section (for braces and struts). */
+  strut(material: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, thickness: number): void {
+    const d = this.dummy, delta = b.clone().sub(a), len = delta.length();
+    d.position.copy(a).add(b).multiplyScalar(0.5);
+    d.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+    d.scale.set(thickness, len, thickness); d.updateMatrix();
+    let list = this.items.get(material);
+    if (!list) { list = []; this.items.set(material, list); }
+    list.push(d.matrix.clone());
+    d.quaternion.identity();
+  }
+  build(root: THREE.Group, out: THREE.InstancedMesh[]): void {
+    for (const [material, matrices] of this.items) {
+      const mesh = new THREE.InstancedMesh(this.geometry, material, matrices.length);
+      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      root.add(mesh);
+      out.push(mesh);
+    }
+  }
 }
 
-export function buildGauntletCourse(): GauntletCourse {
+const deckById = (layout: GauntletLayout, id: string): CourseDeck => {
+  const found = layout.decks.find(d => d.id === id);
+  if (!found) throw new Error('Gauntlet layout: unknown deck ' + id);
+  return found;
+};
+const cx = (d: DeckRect) => (d.x0 + d.x1) / 2, cz = (d: DeckRect) => (d.z0 + d.z1) / 2;
+const w = (d: DeckRect) => Math.abs(d.x1 - d.x0), l = (d: DeckRect) => Math.abs(d.z1 - d.z0);
+const inside = (d: DeckRect, x: number, z: number) => x >= Math.min(d.x0, d.x1) && x <= Math.max(d.x0, d.x1) && z >= Math.min(d.z0, d.z1) && z <= Math.max(d.z0, d.z1);
+
+export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): GauntletCourse {
   const root = new THREE.Group();
-  root.name = 'FLOWSTATE_GAUNTLET_V2';
+  root.name = 'FLOWSTATE_GAUNTLET_V3';
   const colliders: CourseCollider[] = [];
+  const meshes: THREE.InstancedMesh[] = [];
+  const singles: THREE.Mesh[] = [];
+  const boxes = new Batch(GEO.box), cyls = new Batch(GEO.cyl);
+  const addCollider = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, kind: CourseCollider['kind']) => {
+    colliders.push({ bounds: new THREE.Box3(new THREE.Vector3(Math.min(x0, x1), y0, Math.min(z0, z1)), new THREE.Vector3(Math.max(x0, x1), y1, Math.max(z0, z1))), kind });
+  };
 
-  // Route design: launch deck -> offset transfer -> elevated checkpoint -> split route ->
-  // descending transfer -> final exposed sprint. Gaps are intentionally jumpable at speed.
-  const decks = [
-    [0, 0, -1, 10.5, 0.6, 15],
-    [-2.0, 1.15, -14.0, 5.4, 0.6, 8.0],
-    [0, 1.15, -22.5, 7.2, 0.6, 8.5],
-    [0, 2.15, -40.0, 7.4, 0.6, 11.0],
-    [0, 0.65, -55.0, 7.5, 0.6, 9.0],
-    [0, 1.35, -69.5, 7.8, 0.6, 10.0],
-    [0, 0, -86.0, 10.5, 0.6, 17.0],
-  ] as const;
-  for (const [x, y, z, sx, sy, sz] of decks) {
-    box(root, colliders, x, y, z, sx, sy, sz, MAT.deck);
-    box(root, [], x, y - 0.34, z, sx + 0.18, 0.12, sz + 0.16, MAT.side, 'obstacle', false);
-    // bright edge strips make platform boundaries readable at speed
+  // --- Decks: collider, slab, edge strips, panel seams, supports -----------------
+  for (const d of layout.decks) {
+    const x = cx(d), z = cz(d), sx = w(d), sz = l(d), bottom = d.top - d.thickness;
+    addCollider(d.x0, d.x1, bottom, d.top, d.z0, d.z1, 'platform');
+    const topMat = d.kind === 'recovery' ? MAT.recovery : MAT.deck;
+    boxes.add(topMat, x, d.top - d.thickness / 2, z, sx, d.thickness, sz);
+    boxes.add(MAT.deckSide, x, bottom - 0.12, z, sx - 0.3, 0.24, sz - 0.3); // underside lip: reads as a thick slab
+    const edge = d.kind === 'risk' ? MAT.orange : d.kind === 'recovery' ? MAT.recoveryEdge : MAT.cyanDim;
+    const e = 0.09, ey = d.top + 0.012;
+    boxes.add(edge, Math.min(d.x0, d.x1) + e / 2, ey, z, e, 0.03, sz);
+    boxes.add(edge, Math.max(d.x0, d.x1) - e / 2, ey, z, e, 0.03, sz);
+    boxes.add(edge, x, ey, Math.max(d.z0, d.z1) - e / 2, sx, 0.03, e);
+    boxes.add(edge, x, ey, Math.min(d.z0, d.z1) + e / 2, sx, 0.03, e);
+    // Cross seams every ~2.5 m give strong motion parallax at speed.
+    if (d.style !== 'pylon') {
+      const count = Math.floor(sz / 2.5);
+      for (let i = 1; i < count; i++) boxes.add(MAT.seam, x, d.top + 0.006, Math.max(d.z0, d.z1) - i * (sz / count), sx - 0.4, 0.012, 0.07);
+    }
+    if (d.kind === 'risk') {
+      // Hazard chevron ticks along a high-risk beam's centreline.
+      for (let zz = Math.max(d.z0, d.z1) - 1.5; zz > Math.min(d.z0, d.z1) + 1; zz -= 3) {
+        for (const side of [-1, 1]) boxes.add(MAT.orangeDim, x + side * Math.min(0.32, sx * 0.2), d.top + 0.01, zz + 0.25, 0.08, 0.02, 0.7, 0, side * 0.6, 0);
+      }
+    }
+    // Supports: pylons are solid columns; slabs stand on columns; beams hang from cables.
+    const below = layout.decks.filter(o => o !== d && o.top < bottom - 0.5);
+    const footing = (px: number, pz: number) => {
+      let best = -32;
+      for (const o of below) if (inside(o, px, pz) && o.top > best) best = o.top;
+      return best;
+    };
+    if (d.style === 'pylon') {
+      const foot = footing(x, z), height = bottom - foot, core = Math.min(sx, sz) * 0.62;
+      boxes.add(MAT.structure, x, foot + height / 2, z, core, height, core);
+      boxes.add(MAT.cyanDim, x, bottom - 0.5, z, core + 0.08, 0.14, core + 0.08);
+      if (foot > -32) addCollider(x - core / 2, x + core / 2, foot, bottom, z - core / 2, z + core / 2, 'obstacle');
+    } else {
+      if (d.style === 'beam') for (let zz = Math.max(d.z0, d.z1) - 2; zz > Math.min(d.z0, d.z1); zz -= 7) boxes.add(MAT.structure, x, bottom - 0.25, zz, sx + 0.8, 0.3, 0.4);
+      const xs = sx > 4 ? [Math.min(d.x0, d.x1) + 0.9, Math.max(d.x0, d.x1) - 0.9] : [x];
+      const nz = Math.max(2, Math.ceil(sz / 11) + 1);
+      for (let i = 0; i < nz; i++) {
+        const pz = Math.max(d.z0, d.z1) - 0.9 - i * ((sz - 1.8) / (nz - 1));
+        for (const px of xs) {
+          const foot = footing(px, pz), height = bottom - 0.24 - foot;
+          if (height < 0.5) continue;
+          boxes.add(MAT.structure, px, foot + height / 2, pz, 0.55, height, 0.55);
+          if (foot > -32) addCollider(px - 0.275, px + 0.275, foot, bottom - 0.24, pz - 0.275, pz + 0.275, 'obstacle');
+        }
+      }
+    }
+  }
+  for (const o of layout.obstacles) {
+    addCollider(o.x0, o.x1, o.bottom, o.top, o.z0, o.z1, 'obstacle');
+    boxes.add(MAT.steel, (o.x0 + o.x1) / 2, (o.bottom + o.top) / 2, (o.z0 + o.z1) / 2, Math.abs(o.x1 - o.x0), o.top - o.bottom, Math.abs(o.z1 - o.z0));
+    boxes.add(MAT.orange, (o.x0 + o.x1) / 2, o.top + 0.02, (o.z0 + o.z1) / 2, Math.abs(o.x1 - o.x0), 0.05, Math.abs(o.z1 - o.z0) + 0.04);
+  }
+
+  // --- Route chevrons, generated from the links: they point at the next deck -----
+  for (const link of layout.links) {
+    if (link.move === 'grapple') continue;
+    const a = deckById(layout, link.from), b = deckById(layout, link.to);
+    const dx = cx(b) - cx(a), dz = cz(b) - cz(a), len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len, uz = dz / len;
+    // Walk from A's centre toward B until just inside A's edge.
+    let px = cx(a), pz = cz(a);
+    for (let i = 0; i < 80 && inside(a, px + ux * 1.6, pz + uz * 1.6); i++) { px += ux * 0.5; pz += uz * 0.5; }
+    const yawToB = Math.atan2(ux, uz), mat = link.line === 'fast' ? MAT.orange : link.line === 'recovery' ? MAT.cyanDim : MAT.cyan;
     for (const side of [-1, 1]) {
-      box(root, [], x + side * (sx / 2 - 0.08), y + 0.035, z, 0.09, 0.07, sz - 0.2, side < 0 ? MAT.cyan : MAT.orange, 'obstacle', false);
+      const ox = Math.cos(yawToB) * side * 0.28, oz = -Math.sin(yawToB) * side * 0.28;
+      boxes.add(mat, px + ox - ux * 0.2, a.top + 0.018, pz + oz - uz * 0.2, 0.12, 0.02, 0.85, 0, yawToB - side * 0.62, 0);
     }
   }
 
-  // Main-route alignment platforms around each checkpoint.
-  // The first offset transfer demands a lateral correction; later sections demand timed jumps.
-  box(root, colliders, -1.1, 1.15, -18.1, 3.8, 0.5, 4.2, MAT.edge);
-  box(root, colliders, 1.2, 2.15, -47.5, 3.8, 0.5, 4.2, MAT.edge);
-  box(root, colliders, -1.0, 1.35, -75.0, 4.0, 0.5, 4.0, MAT.edge);
-
-  // High-risk bypass: narrow elevated right-hand line saves distance but demands a clean transfer.
-  box(root, colliders, 3.65, 2.7, -30.0, 2.0, 0.5, 8.0, MAT.orange);
-  box(root, colliders, 3.45, 2.7, -38.8, 2.0, 0.5, 6.0, MAT.orange);
-  box(root, colliders, 2.2, 2.15, -44.0, 2.4, 0.5, 4.2, MAT.edge);
-  // A short connector makes the bypass a real alternative, not a dead-end decoration.
-  box(root, colliders, 1.9, 2.15, -48.2, 2.4, 0.5, 4.0, MAT.orange);
-
-  // Technical transfer frames: thick structural ribs and diagonal tension members.
-  for (const z of [-8, -27, -51, -78, -94]) {
-    for (const side of [-1, 1]) {
-      box(root, [], side * 6.5, 3.7, z, 0.38, 7.4, 0.42, MAT.side, 'obstacle', false);
-      box(root, [], side * 6.5, 7.35, z, 1.0, 0.12, 0.55, MAT.orange, 'obstacle', false);
-      beam(root, new THREE.Vector3(side * 6.3, 6.7, z - 3.2), new THREE.Vector3(side * 4.6, 2.1, z + 2.5), 0.055, MAT.edge);
-    }
-    box(root, [], 0, 7.25, z, 13, 0.14, 0.42, MAT.side, 'obstacle', false);
+  // --- Launch pads ---------------------------------------------------------------
+  for (const pad of layout.pads) {
+    const disc = new THREE.Mesh(GEO.disc, MAT.pad);
+    disc.position.set(pad.x, pad.top + 0.035, pad.z); disc.scale.set(pad.radius, 1, pad.radius);
+    root.add(disc); singles.push(disc);
+    boxes.add(MAT.cyan, pad.x + pad.dirX * pad.radius * 0.55, pad.top + 0.05, pad.z + pad.dirZ * pad.radius * 0.55, 0.5, 0.02, 0.12, 0, Math.atan2(pad.dirX, pad.dirZ), 0);
+    cyls.add(MAT.cyanDim, pad.x, pad.top + 0.06, pad.z, pad.radius * 2.15, 0.05, pad.radius * 2.15);
   }
 
-  // Suspended reactor structure: distant towers are instanced to keep draw calls controlled.
-  const towerGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const towerMaterial = new THREE.MeshStandardMaterial({ color: 0x101b25, roughness: 0.78, metalness: 0.52 });
-  const towers = new THREE.InstancedMesh(towerGeometry, towerMaterial, 30);
+  // --- Grapple anchors: cyan node, ring, cable up to the structure ---------------
+  for (const a of layout.anchors) {
+    const node = new THREE.Mesh(GEO.anchor, MAT.cyan);
+    node.position.set(a.x, a.y, a.z); root.add(node); singles.push(node);
+    const ring = new THREE.Mesh(GEO.ring, MAT.cyan);
+    ring.position.set(a.x, a.y, a.z); ring.scale.setScalar(1.1); root.add(ring); singles.push(ring);
+    cyls.add(MAT.steel, a.x, a.y + 3.2, a.z, 0.07, 5.4, 0.07);
+  }
+
+  // --- Gates ---------------------------------------------------------------------
+  const gateMesh = new THREE.InstancedMesh(GEO.box, MAT.gate, (layout.checkpoints.length + 1) * 4);
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < 30; i++) {
-    const row = Math.floor(i / 2), side = i % 2 ? 1 : -1;
-    dummy.position.set(side * (10 + (row % 3) * 2.4), 4 + (row % 4) * 1.7, 7 - row * 7.1);
-    dummy.scale.set(2.2 + (row % 2), 8 + (row % 4) * 3, 3.5 + (row % 3));
-    dummy.rotation.set(0, side * 0.025, 0);
-    dummy.updateMatrix();
-    towers.setMatrixAt(i, dummy.matrix);
-  }
-  towers.instanceMatrix.needsUpdate = true;
-  root.add(towers);
-
-  // Directional lighting bars and route telemetry, using shared materials and instancing.
-  const lightGeometry = new THREE.BoxGeometry(2.8, 0.09, 0.2);
-  const lights = new THREE.InstancedMesh(lightGeometry, MAT.cyan, 12);
-  for (let i = 0; i < 12; i++) {
-    dummy.position.set(0, 6.8, -4 - i * 7.8);
-    dummy.scale.set(1, 1, 1);
-    dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix();
-    lights.setMatrixAt(i, dummy.matrix);
-  }
-  lights.instanceMatrix.needsUpdate = true;
-  root.add(lights);
-
-  // Abyss depth cues: stacked, fading reactor rings make missed jumps read as a
-  // deliberate vertical drop rather than an empty void. Decorative only; no collision.
-  for (let i = 0; i < 9; i++) {
-    const y = -4 - i * 5.2;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(10 + i * 1.4, 0.055, 6, 64),
-      new THREE.MeshBasicMaterial({ color: i % 2 ? 0x48d8ff : 0xe17430, transparent: true, opacity: Math.max(0.08, 0.34 - i * 0.028) }));
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(0, y, -47);
-    root.add(ring);
-  }
-  // High-contrast checkpoint pylons and inset luminous gate markers.
-  for (const z of [-22.5, -40, -69.5]) {
-    for (const side of [-1, 1]) {
-      box(root, [], side * 4.15, 1.45, z, 0.12, 2.9, 0.34, MAT.cyan, 'obstacle', false);
+  let gateIndex = 0;
+  const putGate = (z: number, top: number, halfWidth: number, height: number, color: THREE.Color) => {
+    const parts: [number, number, number, number, number, number][] = [
+      [-halfWidth, top + height / 2, z, 0.26, height, 0.3],
+      [halfWidth, top + height / 2, z, 0.26, height, 0.3],
+      [0, top + height, z, halfWidth * 2 + 0.26, 0.24, 0.3],
+      [0, top + 0.03, z, halfWidth * 2, 0.04, 0.18],
+    ];
+    for (const [x, y, zz, sx, sy, sz] of parts) {
+      dummy.position.set(x, y, zz); dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
+      gateMesh.setMatrixAt(gateIndex, dummy.matrix); gateMesh.setColorAt(gateIndex, color); gateIndex++;
     }
-  }
+  };
+  const checkpoints: CourseCheckpoint[] = layout.checkpoints.map((c, i) => {
+    const d = deckById(layout, c.deck);
+    putGate(c.z, d.top, c.halfWidth, 6.2, i === 0 ? GATE_ACTIVE : GATE_IDLE);
+    return {
+      id: i + 1, position: new THREE.Vector3(0, d.top + 1.7, c.z), halfWidth: c.halfWidth,
+      minHeight: d.top + 0.6, maxHeight: d.top + 11,
+      respawn: new THREE.Vector3(0, d.top + 1.72, c.respawnZ), respawnYaw: 0,
+    };
+  });
+  const finishDeck = deckById(layout, layout.finish.deck);
+  putGate(layout.finish.z, finishDeck.top, layout.finish.halfWidth, 7.4, FINISH_COLOR);
+  gateMesh.instanceMatrix.needsUpdate = true;
+  if (gateMesh.instanceColor) gateMesh.instanceColor.needsUpdate = true;
+  root.add(gateMesh);
+  meshes.push(gateMesh);
+  // Finish arch: checker band of cyan/navy across the header, orange-free so it reads as route.
+  for (let i = -6; i <= 6; i++) boxes.add(i % 2 ? MAT.cyan : MAT.structure, i * 1.1, finishDeck.top + 7.8, layout.finish.z, 1.1, 0.5, 0.36);
 
-  // Large route labels / hazard fins mark the transitions without obscuring the play space.
-  for (const [z, x, color] of [[-12, -4.5, 0x48d8ff], [-34, 4.9, 0xe17430], [-62, -4.8, 0x48d8ff], [-83, 4.8, 0xe17430]] as const) {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.2, 1.4),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55 }));
-    fin.position.set(x, 2.2, z);
-    root.add(fin);
-  }
+  buildSetPieces(layout, boxes, cyls, root, singles);
 
-  // Checkpoint gates remain centered so crossing logic stays reliable across the route.
-  const checkpoints: CourseCheckpoint[] = [
-    { id: 1, position: new THREE.Vector3(0, 2.4, -22.5), halfWidth: 4.6, minHeight: -0.2, maxHeight: 8.5 },
-    { id: 2, position: new THREE.Vector3(0, 3.2, -40), halfWidth: 4.6, minHeight: -0.2, maxHeight: 9.0 },
-    { id: 3, position: new THREE.Vector3(0, 2.4, -69.5), halfWidth: 4.6, minHeight: -0.2, maxHeight: 8.5 },
-  ];
-  checkpoints.forEach(c => gate(root, c.position.z));
-  const finishZ = -98;
-  gate(root, finishZ, true);
+  boxes.build(root, meshes);
+  cyls.build(root, meshes);
+
+  const startDeck = deckById(layout, layout.start.deck);
+  const setNextGate = (next: number) => {
+    for (let g = 0; g < layout.checkpoints.length; g++) {
+      const color = g < next ? GATE_DONE : g === next ? GATE_ACTIVE : GATE_IDLE;
+      for (let p = 0; p < 4; p++) gateMesh.setColorAt(g * 4 + p, color);
+    }
+    if (gateMesh.instanceColor) gateMesh.instanceColor.needsUpdate = true;
+  };
 
   return {
-    root, colliders, checkpoints, finishZ,
-    start: new THREE.Vector3(0, 2.0, 5.2),
-    length: 105,
+    layout, root, colliders, checkpoints,
+    finish: { position: new THREE.Vector3(0, finishDeck.top + 1.7, layout.finish.z), halfWidth: layout.finish.halfWidth, minHeight: finishDeck.top + 0.6, maxHeight: finishDeck.top + 12 },
+    pads: layout.pads,
+    anchors: layout.anchors.map(a => new THREE.Vector3(a.x, a.y, a.z)),
+    start: new THREE.Vector3(layout.start.x, startDeck.top + 1.72, layout.start.z),
+    startYaw: layout.start.yaw,
+    setNextGate,
+    dispose() {
+      root.parent?.remove(root);
+      for (const m of meshes) m.dispose(); // instance buffers only; shared geometry/materials stay alive
+      meshes.length = 0;
+      singles.length = 0;
+    },
   };
+}
+
+/** Architectural set pieces and distant context. Decorative: no colliders. */
+function buildSetPieces(layout: GauntletLayout, boxes: Batch, cyls: Batch, root: THREE.Group, singles: THREE.Mesh[]): void {
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const portal = (z: number, halfSpan: number, top: number, accent: THREE.Material) => {
+    for (const side of [-1, 1]) {
+      boxes.add(MAT.structure, side * halfSpan, (top - 32) / 2, z, 1.3, top + 32, 1.3);
+      boxes.strut(MAT.steel, v(side * halfSpan, top - 7, z), v(side * (halfSpan - 4), top - 0.6, z), 0.35);
+    }
+    boxes.add(MAT.structure, 0, top, z, halfSpan * 2 + 1.3, 1.2, 1.5);
+    boxes.add(accent, 0, top - 0.66, z, halfSpan * 2 - 2, 0.08, 0.3);
+  };
+
+  // 01 LAUNCH GANTRY: three portals over the runway and a giant launch collar at the plaza.
+  portal(-1, 9, 12, MAT.cyan);
+  portal(-13, 9, 12, MAT.cyanDim);
+  portal(-44, 17, 14, MAT.orangeDim);
+  const collar = new THREE.Mesh(GEO.collar, MAT.steel);
+  collar.position.set(0, 1.5, -66); root.add(collar); singles.push(collar);
+  const collarLine = new THREE.Mesh(GEO.collarLine, MAT.cyan);
+  collarLine.position.set(0, 1.5, -66); root.add(collarLine); singles.push(collarLine);
+
+  // 02 COOLANT PYLONS: pipe-rack portal frames and long coolant mains beside the rack.
+  for (let z = -86; z >= -117; z -= 7.75) {
+    for (const x of [2.95, 5.85]) boxes.add(MAT.structure, x, (8.4 - 32) / 2, z, 0.3, 8.4 + 32, 0.3);
+    boxes.add(MAT.structure, 4.4, 8.4, z, 3.4, 0.3, 0.3);
+  }
+  for (const [x, y, r] of [[8.0, 3.2, 0.7], [9.6, 4.6, 0.55], [8.6, 6.3, 0.45]] as const) {
+    cyls.add(MAT.steel, x, y, -102, r * 2, 48, r * 2, Math.PI / 2, 0, 0);
+    for (let z = -82; z >= -122; z -= 8) cyls.add(MAT.orangeDim, x, y, z, r * 2 + 0.08, 0.3, r * 2 + 0.08, Math.PI / 2, 0, 0);
+  }
+
+  // 03 REACTOR CHASM: crane gantry carrying anchor A3, reactor well ring below, lift tower walls.
+  for (const side of [-1, 1]) {
+    boxes.add(MAT.structure, side * 15, (22 - 32) / 2, -166, 1.8, 54, 1.8);
+    boxes.strut(MAT.steel, v(side * 15, 12, -166), v(side * 9, 21.2, -166), 0.5);
+  }
+  boxes.add(MAT.structure, 0, 21.8, -166, 32, 1.4, 2.2);
+  boxes.add(MAT.cyan, 0, 21.05, -166, 26, 0.08, 0.3);
+  for (let x = -13; x <= 13; x += 3.25) boxes.strut(MAT.steel, v(x, 21.1, -165.2), v(x + 1.6, 22.5, -165.2), 0.16);
+  const well = new THREE.Mesh(GEO.well, MAT.orange);
+  well.rotation.x = Math.PI / 2; well.position.set(-2, -9.5, -161); root.add(well); singles.push(well);
+  const wellInner = new THREE.Mesh(GEO.wellInner, MAT.orangeDim);
+  wellInner.rotation.x = Math.PI / 2; wellInner.position.set(-2, -13, -161); root.add(wellInner); singles.push(wellInner);
+  boxes.add(MAT.structure, -12.6, 8, -163, 0.8, 22, 11); // lift-tower spine behind the safe ledge
+  for (let y = 0; y <= 14; y += 3.5) boxes.add(MAT.cyanDim, -12.15, y, -163, 0.06, 0.1, 10);
+
+  // 04 CASCADE SPILLWAY: dam wall with horizontal ribs, spillway chutes outside the terraces.
+  boxes.add(MAT.structure, -17.5, -6, -222, 1.6, 44, 62);
+  for (let y = -12; y <= 14; y += 3.2) boxes.add(MAT.steel, -16.6, y, -222, 0.25, 0.22, 62);
+  for (let i = 0; i < 4; i++) boxes.add(MAT.cyanDim, -16.5, 9.5 - i * 2.5, -199 - i * 14, 0.06, 0.08, 9);
+  boxes.strut(MAT.steel, v(7.8, 12, -192), v(7.8, 2, -236), 0.5);
+  boxes.strut(MAT.steel, v(9.4, 13, -192), v(9.4, 3, -236), 0.35);
+
+  // 05 EXHAUST RUN: tall exhaust stacks with orange hazard bands.
+  for (const [x, z] of [[-17, -312], [12, -322], [-16, -338], [12, -350], [-15, -362]] as const) {
+    cyls.add(MAT.structure, x, -2, z, 5, 60, 5);
+    for (const y of [9, 16, 23]) cyls.add(MAT.orangeDim, x, y, z, 5.12, 0.6, 5.12);
+    cyls.add(MAT.orange, x, 27.9, z, 5.15, 0.25, 5.15);
+  }
+  // Boom that carries anchor A5 over the big send.
+  boxes.add(MAT.structure, 10.6, (15 - 32) / 2, -340, 1.1, 47, 1.1);
+  boxes.add(MAT.structure, 6.2, 15, -340, 9.6, 0.8, 0.9);
+  boxes.add(MAT.cyanDim, 6.2, 14.55, -340, 8.6, 0.06, 0.25);
+
+  // Distant context: instanced towers flanking the whole course, plus a deep floor grid.
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let z = 20; z > -400; z -= 11) {
+    for (const side of [-1, 1]) {
+      const x = side * (34 + rand() * 26), h = 18 + rand() * 46, sx = 5 + rand() * 7, sz = 5 + rand() * 9;
+      boxes.add(MAT.distant, x, -30 + h / 2, z + rand() * 6, sx, h, sz);
+      if (rand() > 0.55) boxes.add(rand() > 0.5 ? MAT.cyanDim : MAT.orangeDim, x - side * (sx / 2 + 0.02), -30 + h * (0.4 + rand() * 0.5), z, 0.05, 0.25, sz * 0.8);
+    }
+  }
+  if (!floorGrid) {
+    floorGrid = new THREE.GridHelper(520, 104, 0x123a4a, 0x0d1c26);
+    floorGrid.position.set(0, -32, -185);
+    (floorGrid.material as THREE.Material).transparent = true;
+    (floorGrid.material as THREE.Material).opacity = 0.5;
+  }
+  root.add(floorGrid);
+  void layout;
 }
