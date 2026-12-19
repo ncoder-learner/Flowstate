@@ -500,10 +500,34 @@ function addExpeditionDoor(roomIndex:number,z:number){
 }
 function addParkourRoute(room:IndustrialRoom){
  const c=room.centerZ;
- const steps=[{x:-4.7,top:1.65,z:c+7.1,w:4.1,d:3.4},{x:4.6,top:3.35,z:c+3.1,w:3.5,d:3.1},{x:-4.2,top:5.05,z:c-.9,w:3.5,d:3.1},{x:4.4,top:3.35,z:c-4.9,w:3.5,d:3.1},{x:0,top:1.75,z:c-8.8,w:5.2,d:3.3}];
- for(let i=0;i<steps.length;i++){const p=steps[i];block(p.x,p.top-.22,p.z,p.w,.44,p.d,parkourMat);block(p.x,p.top+.025,p.z,p.w*.92,.055,p.d*.9,parkourEdgeMat,false);if(i>0&&i<4){for(const side of [-1,1])block(p.x+side*(p.w/2-.08),p.top+.34,p.z,.12,.62,p.d*.72,parkourEdgeMat,false);}}
- block(0,4.45,c-.1,1.15,.3,5.2,parkourMat);block(0,4.62,c-.1,.16,.045,4.8,parkourEdgeMat,false);
- const target=steps[2],root=new THREE.Group();root.position.set(target.x,target.top+1.05,target.z);const core=new THREE.Mesh(new THREE.IcosahedronGeometry(.52,1),new THREE.MeshStandardMaterial({color:0x9af7ff,emissive:0x2aaccb,emissiveIntensity:2.2,metalness:.35,roughness:.22}));const ring=new THREE.Mesh(new THREE.TorusGeometry(.78,.055,8,28),new THREE.MeshBasicMaterial({color:0x3bc8e8}));ring.rotation.x=Math.PI/2;root.add(core,ring);const beacon=new THREE.PointLight(0x48d8ff,7,9);root.add(beacon);scene.add(root);roomObjectivePickups.push({root,roomIndex:Number(room.id.split('-').pop())-1,baseY:target.top+1.05,collected:false});
+ // Three authored route patterns preserve the objective but change the movement rhythm.
+ // Each jump remains within the current movement system's intended range.
+ const routes=[
+  [{x:-4.7,top:1.65,z:c+7.1,w:4.1,d:3.4},{x:4.6,top:3.35,z:c+3.1,w:3.5,d:3.1},{x:-4.2,top:5.05,z:c-.9,w:3.5,d:3.1},{x:4.4,top:3.35,z:c-4.9,w:3.5,d:3.1},{x:0,top:1.75,z:c-8.8,w:5.2,d:3.3}],
+  [{x:0,top:1.7,z:c+7.2,w:4.8,d:3.5},{x:-5.3,top:3.25,z:c+3.0,w:3.6,d:3.1},{x:5.1,top:4.85,z:c-.8,w:3.6,d:3.1},{x:-4.7,top:3.15,z:c-4.8,w:3.6,d:3.1},{x:0,top:1.75,z:c-8.7,w:5.2,d:3.4}],
+  [{x:5.0,top:1.7,z:c+7.0,w:4.0,d:3.4},{x:5.0,top:3.3,z:c+2.8,w:3.8,d:3.0},{x:0,top:4.9,z:c-.8,w:4.2,d:3.0},{x:-5.0,top:3.25,z:c-4.7,w:3.8,d:3.0},{x:-5.0,top:1.75,z:c-8.7,w:4.0,d:3.4}]
+ ] as const;
+ const steps=routes[room.variant%routes.length];
+ const accent=room.variant===1?blueMat:orangeMat;
+ for(let i=0;i<steps.length;i++){
+  const p=steps[i];
+  block(p.x,p.top-.22,p.z,p.w,.44,p.d,parkourMat);
+  block(p.x,p.top+.025,p.z,p.w*.92,.055,p.d*.9,parkourEdgeMat,false);
+  for(const side of [-1,1])block(p.x+side*(p.w/2-.07),p.top+.075,p.z,.055,.055,p.d*.78,side<0?accent:parkourEdgeMat,false);
+  if(i>0&&i<4)for(const side of [-1,1])block(p.x+side*(p.w/2-.08),p.top+.34,p.z,.12,.62,p.d*.72,parkourEdgeMat,false);
+ }
+ // A narrow transfer bridge is a recovery line; the raised route remains the faster line.
+ block(0,4.45,c-.1,1.05,.3,5.2,parkourMat);
+ block(0,4.62,c-.1,.12,.045,4.8,parkourEdgeMat,false);
+ const target=steps[2],root=new THREE.Group();
+ root.position.set(target.x,target.top+1.05,target.z);
+ const core=new THREE.Mesh(new THREE.IcosahedronGeometry(.52,1),new THREE.MeshStandardMaterial({color:0x9af7ff,emissive:0x2aaccb,emissiveIntensity:2.2,metalness:.35,roughness:.22}));
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(.78,.055,8,28),new THREE.MeshBasicMaterial({color:0x3bc8e8}));
+ ring.rotation.x=Math.PI/2;root.add(core,ring);
+ const orbit=new THREE.Mesh(new THREE.TorusGeometry(1.02,.018,6,36),new THREE.MeshBasicMaterial({color:room.variant===1?0xff6338:0x8beeff,transparent:true,opacity:.8}));
+ orbit.rotation.set(.72,.25,.2);root.add(orbit);
+ const beacon=new THREE.PointLight(0x48d8ff,7,9);root.add(beacon);scene.add(root);
+ roomObjectivePickups.push({root,roomIndex:Number(room.id.split('-').pop())-1,baseY:target.top+1.05,collected:false});
 }
 function buildExpedition(seed:string){
  currentExpeditionSeed=seed;disposeEchoActor(echoGhost);disposeEchoActor(echoRelayGroup);echoGhost=null;echoRelayGroup=null;echoRelayActivated=false;echoPlayTime=0;echoElapsed=0;echoSampleAccumulator=0;echoSamples=[];
