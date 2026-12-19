@@ -91,15 +91,15 @@ app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 
 const canvas=$('#game') as HTMLCanvasElement;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer,{optionalFeatures:['local-floor','bounded-floor','hand-tracking','dom-overlay'],domOverlay:{root:document.body}}));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.35;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer,{optionalFeatures:['local-floor','bounded-floor','hand-tracking','dom-overlay'],domOverlay:{root:document.body}}));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080d14);scene.fog=new THREE.FogExp2(0x080d14,.0017);
 const studioEnvironment=new RoomEnvironment();
 const environmentGenerator=new THREE.PMREMGenerator(renderer);
 scene.environment=environmentGenerator.fromScene(studioEnvironment,.04).texture;
 studioEnvironment.dispose();
 environmentGenerator.dispose();
-const fillLight=new THREE.HemisphereLight(0xc8e7ff,0x101923,1.35);scene.add(fillLight);
-const rimLight=new THREE.DirectionalLight(0x9bdcff,1.15);rimLight.position.set(-18,22,22);scene.add(rimLight);
+const fillLight=new THREE.HemisphereLight(0xc8e7ff,0x101923,.65);scene.add(fillLight);
+const rimLight=new THREE.DirectionalLight(0x9bdcff,.8);rimLight.position.set(-18,22,22);scene.add(rimLight);
 const playerRig=new THREE.Group();scene.add(playerRig);const camera=new THREE.PerspectiveCamera(94,innerWidth/innerHeight,.08,260);camera.rotation.order='YXZ';camera.position.set(0,1.7,0);playerRig.add(camera);
 const leftController=renderer.xr.getController(0),rightController=renderer.xr.getController(1);playerRig.add(leftController,rightController);
 let vrMoveX=0,vrMoveY=0,vrTurnCooldown=0;
@@ -119,8 +119,8 @@ const breachBarrels=[-1,1].map(side=>{const m=new THREE.Mesh(new THREE.CylinderG
 const railCoil=new THREE.Mesh(new THREE.CylinderGeometry(.085,.085,.34,12),gunBlue);railCoil.rotation.x=Math.PI/2;railCoil.position.set(.075,.105,-.28);viewModel.add(railCoil);
 const railSight=new THREE.Mesh(new THREE.BoxGeometry(.07,.1,.26),gunAccent);railSight.position.set(-.06,.12,-.26);viewModel.add(railSight);
 
-scene.add(new THREE.HemisphereLight(0xe4f3ff,0x596879,2.2));const sun=new THREE.DirectionalLight(0xf2f8ff,2.4);sun.position.set(8,22,7);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.radius=4;sun.shadow.camera.left=-32;sun.shadow.camera.right=32;sun.shadow.camera.top=32;sun.shadow.camera.bottom=-32;sun.shadow.bias=-.00025;scene.add(sun);
-const glow=new THREE.PointLight(0xff642e,22,32);glow.position.set(0,5,0);scene.add(glow);
+scene.add(new THREE.HemisphereLight(0xe4f3ff,0x596879,1.0));const sun=new THREE.DirectionalLight(0xf2f8ff,1.7);sun.position.set(8,22,7);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.radius=4;sun.shadow.camera.left=-32;sun.shadow.camera.right=32;sun.shadow.camera.top=32;sun.shadow.camera.bottom=-32;sun.shadow.bias=-.00025;scene.add(sun);
+const glow=new THREE.PointLight(0xff642e,13,32);glow.position.set(0,5,0);scene.add(glow);
 const world=new THREE.Group(),foes=new THREE.Group();scene.add(world,foes);
 
 const material=(c:number,r=.75,m=.15)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
