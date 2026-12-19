@@ -69,22 +69,23 @@ The existing expedition, extraction, Echo, career, and research systems remain a
 - [x] Race against the previous-run Echo when a matching recording exists.
 - [x] Award platinum/gold/silver/bronze/unranked medals and persist local time and split personal bests.
 - [x] Add a first standalone Gauntlet entry, timer, checkpoints, finish, local PB, and PB Echo.
-- [ ] Replace the current simple Gauntlet layout with a hand-authored, skill-based course redesign (see Phase 7).
+- [x] Replace the original flat Gauntlet geometry with the first V2 authored multi-stage route pass.
 - [ ] Add multiple trial routes and an online leaderboard only after the offline loop is stable.
 
-### Phase 7 — Gauntlet redesign: movement mastery (next priority)
-The current Gauntlet is a functional prototype, not the intended course quality. The recent environmental dressing did not materially change its route or challenge. Do not treat more decoration as a course redesign.
+### Phase 7 — Gauntlet redesign: movement mastery (active; first geometry pass committed)
+The current V2 course is a structural redesign pass, not a validated finished level. The old linear layout and its decorative-only dressing are no longer the target.
 
-- [ ] Rebuild the route around distinct movement sequences rather than a mostly flat forward run with isolated obstacles.
-- [ ] Introduce momentum chains that deliberately combine sprint-slide, jump, grapple, air dash, and precision landings.
-- [ ] Build substantial verticality: climbs, drops, wall-adjacent routes, elevated transfers, tunnels, and dramatic long-gap transitions where supported by the movement controller.
-- [ ] Provide a readable main route and at least one difficult, time-saving shortcut with a meaningful risk/reward trade-off.
-- [ ] Make failure costly through lost time, speed, or route position, but provide recovery paths rather than forcing frequent full restarts.
-- [ ] Use authored set pieces and a clear visual progression: launch, technical traversal, high-risk transfer, recovery/flow section, and finish.
-- [ ] Establish a distinctive architectural language with large landmarks, material variation, lighting contrast, and environmental motion; avoid a floating-block obstacle course.
-- [ ] Keep geometry and effects performant through instancing, shared materials, bounded draw calls, and quality-aware effects.
-- [ ] Validate course reachability against actual player movement limits and test on older desktop hardware and Quest Browser.
-- [ ] Gate completion on a meaningful improvement in route variety, difficulty, visual identity, and replayability, not merely a successful build.
+- [x] Replace the old mostly flat route with an authored sequence of offset transfers, elevated decks, a high-risk bypass, descending transfers, and a finish sprint.
+- [x] Add a narrow elevated shortcut with a distinct route choice and rejoin.
+- [x] Establish a new architectural language with reactor towers, structural ribs, diagonal tension members, edge lighting, and route landmarks.
+- [x] Use instanced distant structures and shared materials to limit draw-call growth.
+- [ ] Validate every jump and landing against the actual movement controller; adjust gaps and platform positions from playtest evidence.
+- [ ] Introduce deliberate momentum chains combining sprint-slide, jump, grapple, air dash, and precision landings.
+- [ ] Add more substantial verticality, including a dramatic drop/transfer and an alternate elevated line.
+- [ ] Add recoverable failure paths so a missed transfer costs time and route position without routinely forcing a full restart.
+- [ ] Add stronger authored set pieces and a clear visual progression: launch, technical traversal, high-risk transfer, recovery/flow section, and finish.
+- [ ] Profile older desktop hardware and Quest Browser; tune geometry, materials, resolution, and effects accordingly.
+- [ ] Gate completion on a meaningful improvement in difficulty, route variety, visual identity, and replayability, not merely a successful build.
 
 ### Phase 8 — Showdown: hybrid objective mind games (design direction approved; not implemented)
 The showdown's defining mechanic is a hybrid of a shared public objective and individual secret objectives. The public objective gives both players a visible reason to compete; private objectives create deception, strategic divergence, and opponent-reading.
