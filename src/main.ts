@@ -139,7 +139,27 @@ function makeSurfaceTexture(base:string,accent:string,repeat:number){
  for(let i=0;i<90;i++){ctx.strokeStyle='rgba(210,225,235,.12)';ctx.lineWidth=Math.random()*1.5+.3;const x=Math.random()*512,y=Math.random()*512;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.random()*35,y+Math.random()*3-1.5);ctx.stroke();}
  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.repeat.set(repeat,repeat);texture.anisotropy=renderer.capabilities.getMaxAnisotropy();return texture;
 }
+function makeSurfaceDetailMap(repeat:number,kind:'height'|'roughness'){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
+ const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+ const image=ctx.createImageData(512,512);
+ let seed=0x51f15e;
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ for(let y=0;y<512;y++)for(let x=0;x<512;x++){
+  const i=(y*512+x)*4;
+  const grain=(random()-.5)*(kind==='height'?34:42);
+  const panelSeam=(x%128<3||y%128<3)?(kind==='height'?-28:30):0;
+  const broad=(Math.sin(x*.047)+Math.sin(y*.061)+Math.sin((x+y)*.019))*4;
+  const value=Math.max(0,Math.min(255,(kind==='height'?128:176)+grain+panelSeam+broad));
+  image.data[i]=image.data[i+1]=image.data[i+2]=value;image.data[i+3]=255;
+ }
+ ctx.putImageData(image,0,0);
+ const texture=new THREE.CanvasTexture(canvas);texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.repeat.set(repeat,repeat);texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return texture;
+}
 const floorMat=material(0x343e49,.88,.18),wallMat=material(0x66727e,.72,.34),darkMat=material(0x151f2b,.48,.62);
+floorMat.bumpMap=makeSurfaceDetailMap(9,'height');floorMat.bumpScale=.055;floorMat.roughnessMap=makeSurfaceDetailMap(9,'roughness');
+wallMat.bumpMap=makeSurfaceDetailMap(5,'height');wallMat.bumpScale=.035;wallMat.roughnessMap=makeSurfaceDetailMap(5,'roughness');
+darkMat.bumpMap=makeSurfaceDetailMap(4,'height');darkMat.bumpScale=.022;darkMat.roughnessMap=makeSurfaceDetailMap(4,'roughness');
 floorMat.map=makeSurfaceTexture('#242e39','#718391',9);wallMat.map=makeSurfaceTexture('#455462','#ff6338',5);darkMat.map=makeSurfaceTexture('#101a26','#68e5ff',4);
 floorMat.needsUpdate=wallMat.needsUpdate=darkMat.needsUpdate=true;
 const orangeMat=new THREE.MeshStandardMaterial({color:0xff6338,emissive:0x8f2410,emissiveIntensity:.82,metalness:.22,roughness:.34});
