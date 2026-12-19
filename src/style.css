@@ -359,3 +359,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
 /* Gauntlet is a pure movement course: hide combat readouts. */
 .hud.gauntlet .weapon, .hud.gauntlet #health { display: none; }
+
+/* Secondary "More Modes" screen: same index / copy / arrow rhythm as the hub buttons. */
+#modes .menu button{display:grid;grid-template-columns:40px 1fr auto;align-items:center;gap:10px;text-align:left}
+#modes .menu button .button-copy{display:flex;flex-direction:column;gap:3px}
