@@ -18,14 +18,14 @@ export const REACH: Record<Exclude<Move, 'drop'>, readonly number[]> = {
   walk:     [15.20, 13.46, 12.43, 11.24, 9.82,  8.87,  7.60,  6.73,  NA,    NA,    NA],
   sprint:   [20.00, 17.71, 16.35, 14.79, 12.92, 11.67, 10.00, 8.85,  NA,    NA,    NA],
   slide:    [20.95, 18.66, 17.41, 15.85, 13.97, 12.82, 11.37, 10.43, 8.97,  NA,    NA],
-  dash:     [28.35, 25.12, 23.25, 21.06, 18.46, 16.69, 14.60, 13.01, NA,    NA,    NA], // sprint jump + air dash
+  dash:     [34.49, 31.36, 29.49, 27.40, 24.80, 23.24, 21.35, 20.04, 18.15, 15.63, NA], // sprint jump + air dash
   airjump:  [33.33, 30.42, 28.75, 26.88, 24.79, 23.54, 21.88, 20.73, 20.73, 18.75, 15.83], // sprint jump + air jump
   slideair: [34.28, 31.47, 29.80, 28.03, 25.95, 24.80, 23.24, 22.30, 20.85, 20.22, 17.72], // slide jump + air jump
-  airdash:  [40.85, 37.21, 35.23, 33.04, 30.44, 28.98, 27.31, 26.06, 25.54, 23.25, 19.86], // sprint + air jump + dash
+  airdash:  [46.99, 43.45, 41.47, 39.28, 36.78, 35.43, 33.76, 32.61, 32.09, 30.00, 26.98], // sprint + air jump + dash
 };
 /** Max feet height gain (m) per move: single jump 2.90, slide jump 3.21, +air jump 5.40 / 5.72. */
 export const MAX_RISE: Record<Exclude<Move, 'drop'>, number> = {
-  walk: 2.85, sprint: 2.85, slide: 3.15, dash: 2.85, airjump: 5.35, slideair: 5.65, airdash: 5.35,
+  walk: 2.85, sprint: 2.85, slide: 3.15, dash: 4.0, airjump: 5.35, slideair: 5.65, airdash: 5.35,
 };
 /** Fraction of the simulated limit a placed gap may use. */
 export const DESIGN_MARGIN = 0.9;
@@ -93,4 +93,75 @@ export function simulatePad(pad: PadSpec, boxes: SimBox[]): { landed: string | n
     if (y < pad.top - 20) break;
   }
   return { landed: null, blocked, time: 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Landing windows (playtest: "the orange line is impossible"). Reach alone is
+// not enough: holding forward at speed, a rising hop stays airborne ~0.8 s and
+// overshoots a short landing, and too small a gap means hitting the face.
+// These flights mirror movePlayer: gravity 22, fixed 1/120 s step, horizontal
+// speed held at the cap (forward held), feet must clear the face by 0.04 m,
+// support allows 0.34 m of overhang at the landing deck's far edge.
+// ---------------------------------------------------------------------------
+
+/** Speeds a forward-holding runner actually takes off at: sprint, and slide (Shift held auto-slides). */
+export const TAKEOFF_VARIANTS = [{ v: 12.5, vy: 11.2 }, { v: 14.3, vy: 11.8 }] as const;
+/** Players jump up to this far before the edge. */
+export const TAKEOFF_SPREAD = 1.0;
+
+export interface WindowResult { ok: boolean; detail: string }
+
+function hopFlight(v: number, vy0: number, offset: number, gap: number, dh: number, depth: number, airAt: number, dashAt: number): 'face' | 'short' | 'long' | 'ok' {
+  const dt = 1 / 120, G = 22;
+  let x = -offset, y = 0, vy = vy0, t = 0, hv = v, dash = 0, first = true, air = airAt >= 0, dashed = dashAt < 0;
+  for (let i = 0; i < 1200; i++) {
+    t += dt;
+    if (!first) vy -= G * (dash > 0.6 - 0.22 ? 0.3 : 1) * dt;
+    first = false;
+    if (air && t >= airAt) { vy = 10.4; air = false; }
+    if (!dashed && t >= dashAt) { hv = Math.min(25, Math.max(23, hv + 9)); vy = Math.max(vy, 3); dash = 0.6; dashed = true; }
+    const cap = dash > 0 ? 12.5 + (25 - 12.5) * Math.min(1, dash / 0.35) : v;
+    if (hv > cap) hv = cap;
+    const nx = x + hv * dt, ny = y + vy * dt;
+    // Crossing the near face of the landing deck while below its top: blocked.
+    if (x < gap && nx >= gap && ny < dh + 0.04) return 'face';
+    if (vy <= 0 && y >= dh - 0.06 && ny <= dh) {
+      if (nx < gap - 0.34) return 'short';
+      if (nx > gap + depth + 0.34) return 'long';
+      return 'ok';
+    }
+    if (ny < dh - 0.06 && vy < 0 && nx < gap) return 'short';
+    if (ny < dh - 0.06 && vy < 0) return 'long';
+    x = nx; y = ny; if (dash > 0) dash = Math.max(0, dash - dt);
+  }
+  return 'long';
+}
+
+/**
+ * Plain hops (walk/sprint/slide/drop): every takeoff variant and offset in [0, spread] must land.
+ * Air moves (airjump/slideair/dash/airdash): the share of input timings that land must form a window
+ * of at least `minWindow` seconds for every takeoff variant (taking off at the edge).
+ */
+export function landingWindow(move: Move, gap: number, dh: number, depth: number, minWindow = 0.2): WindowResult {
+  const plain = move === 'walk' || move === 'sprint' || move === 'slide' || move === 'drop';
+  if (plain) {
+    for (const s of TAKEOFF_VARIANTS) for (const off of [0, TAKEOFF_SPREAD / 2, TAKEOFF_SPREAD]) {
+      const r = hopFlight(s.v, s.vy, off, gap, dh, depth, -1, -1);
+      if (r !== 'ok') return { ok: false, detail: `${r} at ${s.v} m/s jumping ${off.toFixed(1)} m early` };
+    }
+    return { ok: true, detail: 'every takeoff lands' };
+  }
+  const usesAir = move === 'airjump' || move === 'slideair' || move === 'airdash';
+  const usesDash = move === 'dash' || move === 'airdash';
+  let worst = Infinity;
+  for (const s of TAKEOFF_VARIANTS) {
+    let good = 0;
+    for (let a = 0.1; a <= 0.9; a += 0.02) {
+      // With both inputs, dash a fixed 0.25 s after the air jump (the taught rhythm).
+      const r = hopFlight(s.v, s.vy, 0, gap, dh, depth, usesAir ? a : -1, usesDash ? (usesAir ? a + 0.25 : a) : -1);
+      if (r === 'ok') good += 0.02;
+    }
+    worst = Math.min(worst, good);
+  }
+  return { ok: worst >= minWindow, detail: `timing window ${worst.toFixed(2)} s` };
 }

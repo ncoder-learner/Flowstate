@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildGauntletCourse, type GauntletCourse } from './GauntletCourse';
+import { GauntletFx, getDust, getGauntletEnvironment, makeLabel, tickFxClock } from './GauntletVisuals';
 
 /**
  * Gauntlet run runtime: timer, gate crossing, void respawn, launch pads,
@@ -13,6 +14,9 @@ export interface GauntletHost {
   readonly scene: THREE.Scene;
   readonly world: THREE.Group;
   readonly colliders: THREE.Box3[];
+  readonly renderer: THREE.WebGLRenderer;
+  /** True while presenting in a headset (comfort: no speed streaks, fewer particles). */
+  isVR(): boolean;
   getYaw(): number;
   isGrounded(): boolean;
   hasStartInput(): boolean;
@@ -70,12 +74,15 @@ export interface GauntletRun {
   padCooldown: number;
   previousFog: number;
   dimmedLights: THREE.Light[];
+  previousEnvironment: THREE.Texture | null;
+  fx: GauntletFx;
 }
 
+// PB ghost: a violet runner tagged "YOUR BEST" so it can't be mistaken for a route marker or pickup.
 const ghostGeometry = { body: new THREE.CapsuleGeometry(.27, .82, 4, 8), halo: new THREE.TorusGeometry(.52, .045, 6, 24) };
 const ghostMaterial = {
-  body: new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: .24, depthWrite: false }),
-  halo: new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: .62 }),
+  body: new THREE.MeshBasicMaterial({ color: 0x9d86ff, transparent: true, opacity: .32, depthWrite: false }),
+  halo: new THREE.MeshBasicMaterial({ color: 0xb6a4ff, transparent: true, opacity: .7 }),
 };
 
 function readJsonArray<T>(key: string): T[] {
@@ -114,7 +121,11 @@ export function startGauntletRun(host: GauntletHost): GauntletRun {
     padCooldown: 0,
     previousFog: 0,
     dimmedLights: [],
+    previousEnvironment: host.scene.environment,
+    fx: new GauntletFx(host.scene),
   };
+  host.scene.environment = getGauntletEnvironment(host.renderer);
+  getDust().geometry.setDrawRange(0, host.isVR() ? 450 : 900);
   if (run.ghostSamples.length > 1) {
     const ghost = new THREE.Group();
     ghost.add(new THREE.Mesh(ghostGeometry.body, ghostMaterial.body));
@@ -122,6 +133,8 @@ export function startGauntletRun(host: GauntletHost): GauntletRun {
     halo.rotation.x = Math.PI / 2;
     halo.position.y = -.8;
     ghost.add(halo);
+    const label = makeLabel('YOUR BEST', '#b6a4ff');
+    if (label) { label.position.y = .95; ghost.add(label); }
     ghost.visible = false;
     host.scene.add(ghost);
     run.ghost = ghost;
@@ -140,6 +153,8 @@ export function disposeGauntletRun(run: GauntletRun, host: GauntletHost): void {
   if (host.scene.fog instanceof THREE.FogExp2 && run.previousFog > 0) host.scene.fog.density = run.previousFog;
   for (const light of run.dimmedLights) light.intensity /= LIGHT_SCALE;
   run.dimmedLights = [];
+  host.scene.environment = run.previousEnvironment;
+  run.fx.dispose(host.scene);
   run.ghostSamples = [];
   run.recordSamples = [];
 }
@@ -166,12 +181,14 @@ export function gauntletHud(run: GauntletRun, speed: number, playerZ: number, ab
   out.hint = section.hint;
   if (!run.started) {
     out.title = 'THE GAUNTLET // REACH THE FINISH ARCH';
-    out.copy = 'Pass ' + gates + ' cyan gates · clock starts when you move' + (run.ghost ? ' · ghost = your PB' : run.staleRecord ? ' · new layout: PB resets' : '');
+    out.copy = 'Pass ' + gates + ' cyan gates · clock starts when you move' + (run.ghost ? ' · violet runner = your best run' : run.staleRecord ? ' · new layout: PB resets' : '');
     return out;
   }
   const delta = run.lastSplitDelta === null ? '' : ' · SPLIT ' + (run.lastSplitDelta <= 0 ? '−' : '+') + Math.abs(run.lastSplitDelta).toFixed(2) + 's';
   out.title = '0' + (s + 1) + ' / 05 ' + section.name;
-  out.copy = run.time.toFixed(2) + 's · ' + Math.round(speed) + ' M/S' + delta + (run.respawns ? ' · ' + run.respawns + ' DROP' + (run.respawns > 1 ? 'S' : '') : '');
+  const ghostGap = run.ghost && run.ghost.visible ? playerZ - run.ghost.position.z : null;
+  const ghostText = ghostGap === null ? '' : ' · YOUR BEST ' + Math.round(Math.abs(ghostGap)) + ' M ' + (ghostGap > 0 ? 'AHEAD' : 'BEHIND');
+  out.copy = run.time.toFixed(2) + 's · ' + Math.round(speed) + ' M/S' + delta + ghostText + (run.respawns ? ' · ' + run.respawns + ' DROP' + (run.respawns > 1 ? 'S' : '') : '');
   return out;
 }
 
@@ -212,6 +229,8 @@ export function updateGauntletRun(run: GauntletRun, host: GauntletHost, dt: numb
   if (run.finished) return;
   const position = host.position, course = run.course, prev = run.previous;
   course.sky.position.copy(position);
+  tickFxClock(dt);
+  run.fx.update(dt, position, host.velocity, !host.isVR());
   if (!run.started) {
     if (host.hasStartInput()) { run.started = true; prev.copy(position); host.note('GAUNTLET LIVE // BUILD MOMENTUM'); }
     else return;
@@ -297,4 +316,9 @@ function finishGauntletRun(run: GauntletRun, host: GauntletHost): void {
       return '<div class="trial-split"><span>GATE ' + (index + 1) + '</span><b>' + split.toFixed(2) + 's</b><small>' + delta + '</small></div>';
     }).join(''),
   });
+}
+
+/** Dash feedback: shock ring along the dash direction + a burst of speed streaks. */
+export function gauntletDashFx(run: GauntletRun, host: GauntletHost): void {
+  run.fx.dash(host.position, host.velocity);
 }

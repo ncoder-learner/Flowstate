@@ -9,7 +9,7 @@ import * as THREE from 'three';
 type Pattern = 0 | 1 | 2; // 0 route panels (cyan seams) · 1 high-risk hazard stripes · 2 recovery matte grid
 
 function deckMaterial(color: number, pattern: Pattern, lineColor: number, lineGlow: number): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.5, envMapIntensity: 0.3 });
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.6, envMapIntensity: 1.0 });
   const line = new THREE.Color(lineColor);
   material.onBeforeCompile = shader => {
     shader.uniforms.fsLine = { value: line };
@@ -99,11 +99,11 @@ export function getDust(): THREE.Points {
   for (let i = 0; i < count; i++) {
     positions[i * 3] = -30 + rand() * 50;
     positions[i * 3 + 1] = -10 + rand() * 32;
-    positions[i * 3 + 2] = 15 - rand() * 400;
+    positions[i * 3 + 2] = 15 - rand() * 420;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  dust = new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0x5fb8d4, size: 0.09, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+  dust = new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0x5fb8d4, size: 0.07, map: getRoundDot(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
   dust.frustumCulled = false;
   return dust;
 }
@@ -150,3 +150,249 @@ export function makeSign(kind: SignKind): THREE.Mesh | null {
   }
   return new THREE.Mesh(geometry, signMaterial);
 }
+
+// ---------------------------------------------------------------------------
+// Graphics pass 2. Every effect below is shader- or instancing-based: no post
+// processing, no added lights, no shadows, no per-frame allocation (Quest 3S).
+// ---------------------------------------------------------------------------
+
+/** One shared clock for every animated Gauntlet shader; advanced by updateGauntletFx. */
+export const FX_TIME = { value: 0 };
+
+const WORLD_VERTEX = `#include <begin_vertex>
+  vec4 fsW = vec4(transformed, 1.0);
+  vec3 fsN = normal;
+  #ifdef USE_INSTANCING
+    fsW = instanceMatrix * fsW;
+    fsN = mat3(instanceMatrix) * fsN;
+  #endif
+  fsWorld = (modelMatrix * fsW).xyz;
+  fsNy = normalize(mat3(modelMatrix) * fsN).y;`;
+const WORLD_DECL = 'varying vec3 fsWorld;\nvarying float fsNy;\nuniform float fsTime;\n';
+// Reactor orange under the chasm and spillway, cyan elsewhere.
+const ABYSS_FN = `vec3 fsAbyss(float z) {
+  float o = smoothstep(-140.0, -156.0, z) * (1.0 - smoothstep(-258.0, -274.0, z));
+  return mix(vec3(0.12, 0.55, 0.75), vec3(0.95, 0.38, 0.12), o);
+}\n`;
+
+function patchWorld(material: THREE.Material, key: string, fragment: (shader: { fragmentShader: string }) => void): void {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.fsTime = FX_TIME;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + WORLD_DECL)
+      .replace('#include <begin_vertex>', WORLD_VERTEX);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + WORLD_DECL + ABYSS_FN);
+    fragment(shader);
+  };
+  material.customProgramCacheKey = () => key;
+}
+
+/** Edge strips and chevrons: energy pulses that travel toward the finish (-z). */
+export function addFlowPulse(material: THREE.MeshBasicMaterial, key: string): void {
+  patchWorld(material, key, shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float fsPh = fract(fsWorld.z * 0.035 + fsTime * 0.8);
+      diffuseColor.rgb *= 0.72 + 1.2 * pow(fsPh, 9.0);`);
+  });
+}
+
+/** Pylons, columns and frames: sink into the void and catch abyss light on downward faces. */
+export function addDepthShade(material: THREE.MeshStandardMaterial, key: string): void {
+  patchWorld(material, key, shader => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float fsDepth = smoothstep(-1.0, -26.0, fsWorld.y);
+        diffuseColor.rgb *= 1.0 - 0.7 * fsDepth;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += fsAbyss(fsWorld.z) * (max(0.0, -fsNy) * 0.22 + fsDepth * 0.05);`);
+  });
+}
+
+/** Distant megastructures: world-space lit window grid, warmer near the reactor, plus roof beacons. */
+export function makeTowerMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: 0x0c131c, roughness: 0.85, metalness: 0.4, envMapIntensity: 0.25 });
+  patchWorld(material, 'fs-tower', shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (abs(fsNy) < 0.5) {
+        vec2 q = vec2(fsWorld.x + fsWorld.z, fsWorld.y) / vec2(1.1, 1.7);
+        vec2 cell = floor(q), f = fract(q);
+        float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        float win = step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.72);
+        float lit = step(0.8, h) * (0.75 + 0.25 * sin(fsTime * 0.6 + h * 40.0));
+        vec3 wc = h > 0.96 ? vec3(1.0, 0.5, 0.2) : mix(vec3(0.2, 0.7, 0.95), vec3(0.55, 0.85, 1.0), fract(h * 7.0));
+        totalEmissiveRadiance += wc * win * lit * 0.75 * smoothstep(-34.0, 0.0, fsWorld.y);
+        // Thin horizontal service bands every ~9 m.
+        float band = smoothstep(0.465, 0.49, abs(fract(fsWorld.y / 9.0) - 0.5));
+        totalEmissiveRadiance += fsAbyss(fsWorld.z) * band * 0.35;
+      } else if (fsNy > 0.5) {
+        totalEmissiveRadiance += vec3(0.9, 0.25, 0.1) * step(0.985, fract(sin(dot(floor(fsWorld.xz / 3.0), vec2(4.1, 7.3))) * 9631.7)) * (0.5 + 0.5 * step(0.5, fract(fsTime * 0.5)));
+      }`);
+  });
+  return material;
+}
+
+let abyss: THREE.Mesh | null = null;
+/** One plane far below the course: grid + reactor/cyan haze, fades with distance. Replaces the grid helper. */
+export function getAbyss(): THREE.Mesh {
+  if (abyss) return abyss;
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending,
+    uniforms: { fsTime: FX_TIME },
+    vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: `varying vec3 vW; uniform float fsTime;
+      ${ABYSS_FN}
+      void main(){
+        vec2 g = abs(fract(vW.xz / 8.0) - 0.5);
+        float line = 1.0 - smoothstep(0.0, 0.025, 0.5 - max(g.x, g.y));
+        float course = exp(-abs(vW.x + 2.0) / 26.0);
+        float pulse = 0.85 + 0.15 * sin(vW.z * 0.05 + fsTime * 1.4);
+        float fade = exp(-distance(cameraPosition, vW) * 0.006);
+        vec3 col = fsAbyss(vW.z) * (course * 0.22 * pulse + line * (0.08 + course * 0.18));
+        gl_FragColor = vec4(col * fade, 1.0);
+      }`,
+  });
+  abyss = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), material);
+  abyss.rotation.x = -Math.PI / 2;
+  abyss.position.set(0, -31, -200);
+  abyss.renderOrder = -5;
+  return abyss;
+}
+
+let roundDot: THREE.DataTexture | null = null;
+/** Soft round sprite (so close particles are discs, not squares). */
+export function getRoundDot(): THREE.DataTexture {
+  if (roundDot) return roundDot;
+  const n = 32, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const d = Math.hypot(x - n / 2 + 0.5, y - n / 2 + 0.5) / (n / 2), a = Math.max(0, 1 - d) ** 1.6;
+    const i = (y * n + x) * 4;
+    data[i] = data[i + 1] = data[i + 2] = 255; data[i + 3] = Math.round(a * 255);
+  }
+  roundDot = new THREE.DataTexture(data, n, n);
+  roundDot.needsUpdate = true;
+  return roundDot;
+}
+
+const envCache = new WeakMap<THREE.WebGLRenderer, THREE.Texture>();
+/**
+ * Gauntlet reflection environment: a navy hall lined with cyan strips and a low orange
+ * reactor band, prefiltered once. Replaces the white studio env while the Gauntlet runs.
+ */
+export function getGauntletEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const cached = envCache.get(renderer);
+  if (cached) return cached;
+  const env = new THREE.Scene();
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mats: THREE.Material[] = [];
+  const add = (r: number, g: number, b: number, x: number, y: number, z: number, sx: number, sy: number, sz: number, back = false) => {
+    const m = new THREE.MeshBasicMaterial({ side: back ? THREE.BackSide : THREE.FrontSide });
+    m.color.setRGB(r, g, b, THREE.LinearSRGBColorSpace);
+    mats.push(m);
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz);
+    env.add(mesh);
+  };
+  add(0.012, 0.022, 0.04, 0, 0, 0, 60, 30, 60, true);               // hall
+  add(0.05, 0.08, 0.12, 0, 14, 0, 40, 0.5, 40);                     // soft sky panel
+  for (const x of [-12, 0, 12]) add(0.6, 2.4, 3.2, x, 12, 0, 1.2, 0.3, 50); // cyan ceiling strips
+  add(3.2, 1.1, 0.3, -26, -6, 0, 0.5, 1.5, 50);                     // orange reactor band (left)
+  add(0.3, 1.4, 2.0, 26, -2, 0, 0.5, 0.8, 50);                      // cyan band (right)
+  add(0.02, 0.03, 0.05, 0, -14, 0, 60, 0.5, 60);                    // dark floor
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const texture = pmrem.fromScene(env, 0.03).texture;
+  pmrem.dispose(); geo.dispose(); mats.forEach(m => m.dispose());
+  envCache.set(renderer, texture);
+  return texture;
+}
+
+const streakGeometry = new THREE.BoxGeometry(0.025, 0.025, 1);
+const streakMaterial = new THREE.MeshBasicMaterial({ color: 0x7fe6ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const ringGeometry = new THREE.TorusGeometry(1, 0.05, 6, 40);
+const ringMaterial = new THREE.MeshBasicMaterial({ color: 0x8ff0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const STREAKS = 40;
+const fxDir = new THREE.Vector3(), fxRight = new THREE.Vector3(), fxUp = new THREE.Vector3(), fxTmp = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+const fxDummy = new THREE.Object3D();
+
+/** World-space speed streaks you rush past (desktop only) and the dash shock ring. */
+export class GauntletFx {
+  readonly streaks = new THREE.InstancedMesh(streakGeometry, streakMaterial, STREAKS);
+  readonly ring = new THREE.Mesh(ringGeometry, ringMaterial);
+  private readonly points = new Float32Array(STREAKS * 3);
+  private ringTime = 1;
+  private dashGlow = 0;
+  private seed = 3;
+  constructor(scene: THREE.Scene) {
+    this.streaks.frustumCulled = false; this.streaks.visible = false;
+    this.ring.visible = false; this.ring.frustumCulled = false;
+    scene.add(this.streaks, this.ring);
+  }
+  private rand(): number { return (this.seed = (this.seed * 16807) % 2147483647) / 2147483647; }
+  dash(eye: THREE.Vector3, velocity: THREE.Vector3): void {
+    fxDir.set(velocity.x, 0, velocity.z);
+    if (fxDir.lengthSq() < 0.01) return;
+    fxDir.normalize();
+    this.ring.position.copy(eye).addScaledVector(fxDir, 1.2);
+    this.ring.lookAt(fxTmp.copy(this.ring.position).add(fxDir));
+    this.ringTime = 0; this.ring.visible = true;
+    this.dashGlow = 1;
+  }
+  update(dt: number, eye: THREE.Vector3, velocity: THREE.Vector3, allowStreaks: boolean): void {
+    if (this.ring.visible) {
+      this.ringTime += dt;
+      const k = this.ringTime / 0.32;
+      if (k >= 1) this.ring.visible = false;
+      else { this.ring.scale.setScalar(0.6 + k * 5); ringMaterial.opacity = 0.9 * (1 - k) * (1 - k); }
+    }
+    this.dashGlow = Math.max(0, this.dashGlow - dt * 1.6);
+    const speed = velocity.length();
+    const intensity = allowStreaks ? Math.min(1, Math.max(this.dashGlow, (speed - 13) / 8)) : 0;
+    if (intensity <= 0.01) { this.streaks.visible = false; return; }
+    this.streaks.visible = true;
+    streakMaterial.opacity = 0.42 * intensity;
+    fxDir.copy(velocity).normalize();
+    fxRight.crossVectors(fxDir, UP);
+    if (fxRight.lengthSq() < 1e-4) fxRight.set(1, 0, 0);
+    fxRight.normalize();
+    fxUp.crossVectors(fxRight, fxDir).normalize();
+    const p = this.points, length = 1.2 + speed * 0.11;
+    for (let i = 0; i < STREAKS; i++) {
+      fxTmp.set(p[i * 3] - eye.x, p[i * 3 + 1] - eye.y, p[i * 3 + 2] - eye.z);
+      const along = fxTmp.dot(fxDir);
+      if (along < -2 || fxTmp.lengthSq() > 1600) {
+        const a = this.rand() * Math.PI * 2, r = 1.4 + this.rand() * 3.6, ahead = 6 + this.rand() * 26;
+        fxTmp.copy(eye).addScaledVector(fxDir, ahead).addScaledVector(fxRight, Math.cos(a) * r).addScaledVector(fxUp, Math.sin(a) * r * 0.8);
+        p[i * 3] = fxTmp.x; p[i * 3 + 1] = fxTmp.y; p[i * 3 + 2] = fxTmp.z;
+      }
+      fxDummy.position.set(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
+      fxDummy.lookAt(fxTmp.copy(fxDummy.position).add(fxDir));
+      fxDummy.scale.set(1, 1, length);
+      fxDummy.updateMatrix();
+      this.streaks.setMatrixAt(i, fxDummy.matrix);
+    }
+    this.streaks.instanceMatrix.needsUpdate = true;
+  }
+  dispose(scene: THREE.Scene): void {
+    scene.remove(this.streaks, this.ring);
+    this.streaks.dispose();
+  }
+}
+
+/** Small always-facing text label (ghost tag). Browser only. */
+export function makeLabel(text: string, color: string): THREE.Sprite | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(8,10,24,0.75)'; ctx.fillRect(0, 8, 256, 48);
+  ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.strokeRect(2, 10, 252, 44);
+  ctx.fillStyle = color; ctx.font = 'bold 28px "Arial Black", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 33);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthWrite: false, fog: false }));
+  sprite.scale.set(1.5, 0.375, 1);
+  return sprite;
+}
+
+/** Advance the shared shader clock (call once per frame while the Gauntlet is loaded). */
+export function tickFxClock(dt: number): void { FX_TIME.value = (FX_TIME.value + dt) % 1000; }
