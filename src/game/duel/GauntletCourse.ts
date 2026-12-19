@@ -43,12 +43,10 @@ function addBox(
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   root.add(mesh);
-  if (kind !== 'obstacle' || size.y > 0.5) {
-    colliders.push({
-      bounds: new THREE.Box3().setFromCenterAndSize(position, size),
-      kind,
-    });
-  }
+  colliders.push({
+    bounds: new THREE.Box3().setFromCenterAndSize(position, size),
+    kind,
+  });
   return mesh;
 }
 
