@@ -126,18 +126,31 @@ const world=new THREE.Group(),foes=new THREE.Group();scene.add(world,foes);
 const material=(c:number,r=.75,m=.15)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
 function makeSurfaceTexture(base:string,accent:string,repeat:number){
  const canvas=document.createElement('canvas');canvas.width=canvas.height=512;const ctx=canvas.getContext('2d')!;
+ // Deterministic layered finish: satin metal, fine grain, recessed panel seams and fasteners.
+ let seed=0x4f1bbcdc;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
  ctx.fillStyle=base;ctx.fillRect(0,0,512,512);
- for(let i=0;i<18000;i++){const shade=Math.random()>.5?255:0;ctx.fillStyle=shade?'rgba(255,255,255,.035)':'rgba(0,0,0,.045)';const size=Math.random()*2+1;ctx.fillRect(Math.random()*512,Math.random()*512,size,size);}
- ctx.strokeStyle='rgba(5,12,18,.42)';ctx.lineWidth=5;
- for(let x=0;x<=512;x+=128){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,512);ctx.stroke();}
- for(let y=0;y<=512;y+=128){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(512,y);ctx.stroke();}
- ctx.strokeStyle='rgba(190,215,228,.18)';ctx.lineWidth=2;
- for(let x=4;x<512;x+=128){ctx.beginPath();ctx.moveTo(x,5);ctx.lineTo(x,507);ctx.stroke();}
- for(let y=4;y<512;y+=128){ctx.beginPath();ctx.moveTo(5,y);ctx.lineTo(507,y);ctx.stroke();}
- ctx.fillStyle=accent;
- for(let y=12;y<512;y+=128)for(let x=12;x<512;x+=128){ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();}
- for(let i=0;i<90;i++){ctx.strokeStyle='rgba(210,225,235,.12)';ctx.lineWidth=Math.random()*1.5+.3;const x=Math.random()*512,y=Math.random()*512;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.random()*35,y+Math.random()*3-1.5);ctx.stroke();}
- const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.repeat.set(repeat,repeat);texture.anisotropy=renderer.capabilities.getMaxAnisotropy();return texture;
+ const wash=ctx.createLinearGradient(0,0,512,512);wash.addColorStop(0,'rgba(255,255,255,.075)');wash.addColorStop(.48,'rgba(255,255,255,0)');wash.addColorStop(1,'rgba(0,0,0,.22)');ctx.fillStyle=wash;ctx.fillRect(0,0,512,512);
+ for(let i=0;i<14500;i++){
+  const light=random()>.53;ctx.fillStyle=light?'rgba(225,239,248,.045)':'rgba(0,0,0,.075)';
+  const x=random()*512,y=random()*512,w=light?random()*2.2+.35:random()*1.4+.25;
+  ctx.fillRect(x,y,w,light?.7:1.4);
+ }
+ // Repeating 128px panel modules with inset bevels.
+ for(let y=0;y<512;y+=128)for(let x=0;x<512;x+=128){
+  const inset=7;
+  ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(x+inset,y+inset,114,114);
+  ctx.strokeStyle='rgba(210,230,242,.16)';ctx.lineWidth=1;ctx.strokeRect(x+inset+.5,y+inset+.5,113,113);
+  ctx.strokeStyle='rgba(0,0,0,.34)';ctx.lineWidth=2;ctx.strokeRect(x+inset+3,y+inset+3,107,107);
+  const glint=ctx.createLinearGradient(x+10,y+10,x+118,y+118);glint.addColorStop(0,'rgba(255,255,255,.055)');glint.addColorStop(.5,'rgba(255,255,255,0)');glint.addColorStop(1,'rgba(0,0,0,.08)');ctx.fillStyle=glint;ctx.fillRect(x+10,y+10,108,108);
+  ctx.fillStyle='rgba(5,10,15,.8)';
+  for(const [bx,by] of [[14,14],[114,14],[14,114],[114,114]]){ctx.beginPath();ctx.arc(x+bx,y+by,2.2,0,Math.PI*2);ctx.fill();}
+  ctx.fillStyle=accent;ctx.globalAlpha=.7;ctx.fillRect(x+17,y+17,18,2);ctx.globalAlpha=1;
+ }
+ // Subtle directional brushing catches highlights without looking like a flat grid.
+ ctx.save();ctx.globalAlpha=.12;ctx.strokeStyle='rgba(220,235,245,.35)';ctx.lineWidth=.65;
+ for(let y=0;y<512;y+=3){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(512,y+random()*1.5);ctx.stroke();}
+ ctx.restore();
+ const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.repeat.set(repeat,repeat);texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return texture;
 }
 function makeSurfaceDetailMap(repeat:number,kind:'height'|'roughness'){
  const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
