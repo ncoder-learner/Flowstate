@@ -89,14 +89,14 @@ export function buildGauntletCourse(): GauntletCourse {
 
   // Side rails and architectural frames keep the route readable at high speed.
   for (const z of [-4, -17, -33, -51, -69, -84]) {
-    const half = z < -25 && z > -60 ? 3.2 : 4.4;
+    const half = 5.15;
     for (const side of [-1, 1]) {
       addBox(root, colliders, new THREE.Vector3(0.24, 2.4, 12), new THREE.Vector3(side * half, 1.2, z), MAT.edge, 'wall');
     }
   }
 
   // Main route: low clearance beam, raised landing, and a pair of precision jumps.
-  addBox(root, colliders, new THREE.Vector3(5.4, 0.35, 0.5), new THREE.Vector3(0, 1.65, -12), MAT.orange, 'obstacle');
+  addBox(root, colliders, new THREE.Vector3(5.4, 0.35, 0.5), new THREE.Vector3(0, 2.08, -12), MAT.orange, 'obstacle');
   addBox(root, colliders, new THREE.Vector3(3.8, 0.45, 5.2), new THREE.Vector3(-0.8, 2.05, -31), MAT.edge);
   addBox(root, colliders, new THREE.Vector3(3.6, 0.45, 5.0), new THREE.Vector3(1.0, 1.25, -45), MAT.edge);
   addBox(root, colliders, new THREE.Vector3(5.2, 0.45, 3.8), new THREE.Vector3(0, 0.95, -61), MAT.edge);
