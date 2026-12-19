@@ -40,6 +40,8 @@ let trialTime=0,trialCheckpoint=0,trialBestTime=loadTrialBest(),trialStarted=fal
 let trialSplits:number[]=[],trialBestSplits:number[]=loadTrialSplits(),trialHudLast=0;
 const trialPreviousPosition=new THREE.Vector3();
 let trialCourse:THREE.Group|null=null;
+let gauntletRun=false;
+let gauntletCourse:ReturnType<typeof buildGauntletCourse>|null=null;
 let resumeMode: Mode = 'playing';
 let extractionPromptCooldown = 0;
 let extracting = false;
@@ -86,6 +88,7 @@ app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 <div class="control-guide"><b>QUICK CONTROLS</b><span><kbd>W A S D</kbd> Move</span><span><kbd>SPACE</kbd> Jump</span><span><kbd>SHIFT</kbd> Sprint</span><span><kbd>MOUSE</kbd> Look</span><span><kbd>CLICK</kbd> Action</span><span><kbd>ESC</kbd> Pause</span><b>QUEST 3S</b><span><kbd>LEFT STICK</kbd> Move</span><span><kbd>RIGHT STICK</kbd> Turn</span><span><kbd>TRIGGERS</kbd> Interact</span><span><kbd>LEFT GRIP</kbd> Pause</span></div>
 </div><div class="hub-console"><div class="console-heading"><div><span class="console-kicker">DRIVER / 001</span><h2>READY WHEN<br/>YOU ARE<span>.</span></h2></div><div class="console-orbit"><span></span><i></i></div></div>
 <div class="menu"><button class="primary" data-action="play"><span class="button-index">01</span><span class="button-copy">START RUN<small>Enter the simulation</small></span><span class="button-arrow">↗</span></button>
+<button data-action="gauntlet" class="primary"><span class="button-index">02</span><span class="button-copy">THE GAUNTLET<small>Competitive parkour · 3 checkpoints</small></span><span class="button-meta">NEW</span><span class="button-arrow">↗</span></button>
 <button data-action="trial"><span class="button-index">02</span><span class="button-copy">TIME ATTACK<small>Race your personal best</small></span><span class="button-meta">${trialBestTime?trialBestTime.toFixed(1)+'s':'NEW'}</span><span class="button-arrow">↗</span></button>
 <button data-action="training"><span class="button-index">03</span><span class="button-copy">DRIVER TRAINING<small>Learn the movement system</small></span><span class="button-arrow">↗</span></button>
 <button data-action="daily"><span class="button-index">04</span><span class="button-copy">DAILY RUN<small>${getDailySeed()} · ${dailyRecords[getDailySeed()]?dailyRecords[getDailySeed()].bestTime.toFixed(1)+'s PB':'Fresh course'}</small></span><span class="button-arrow">↗</span></button></div>
@@ -731,7 +734,7 @@ function updateObjective(){
  $('#objective-copy').textContent=mode==='training'?'Practice movement. No enemies here.':(alive===0?'SECTOR CLEAR â€” NEXT SECTOR INCOMING':cleared+'/'+total+' CLEARED Â· '+alive+' HOSTILES REMAINING'+(stage%4===0?' Â· JUMP THE SWEEP':''))+(dailyRun?' Â· '+dailyContracts[dailyModifier].split(' // ')[1]:'');
 }
 function clearTrialCourse(){if(!trialCourse)return;scene.remove(trialCourse);trialCourse.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});trialCourse=null;}
-function startTrial(){lastRunWasTrial=true;lastRunWasExpedition=false;trainingRun=false;dailyRun=false;dailySession=false;trialStarted=false;trialSplits=[];trialHudLast=0;sectorClearStarted=false;sectorClearDelay=0;hitstopRemaining=0;slowMotionRemaining=0;hurtIFrames=0;grappleCD=0;airDashCooldown=0;overdrive=0;stage=1;score=0;kills=0;maxHp=100;hp=100;damageBoost=1;fireRateBoost=1;abilityRegen=8;combo=1;bestCombo=1;comboTime=0;flowChainCount=0;flowChainTimer=0;flowSustainTimer=0;distance=0;bestSpeed=0;ability=100;reloadTime=0;reloadWeapon=null;mag={ARC:12,BREACH:6,RAIL:4};reserve={ARC:120,BREACH:48,RAIL:32};trialTime=0;trialCheckpoint=0;clearTrialCourse();mode='trial';buildExpedition(getDailySeed()+'-INDUSTRIAL');
+function startTrial(){gauntletRun=false;lastRunWasTrial=true;lastRunWasExpedition=false;trainingRun=false;dailyRun=false;dailySession=false;trialStarted=false;trialSplits=[];trialHudLast=0;sectorClearStarted=false;sectorClearDelay=0;hitstopRemaining=0;slowMotionRemaining=0;hurtIFrames=0;grappleCD=0;airDashCooldown=0;overdrive=0;stage=1;score=0;kills=0;maxHp=100;hp=100;damageBoost=1;fireRateBoost=1;abilityRegen=8;combo=1;bestCombo=1;comboTime=0;flowChainCount=0;flowChainTimer=0;flowSustainTimer=0;distance=0;bestSpeed=0;ability=100;reloadTime=0;reloadWeapon=null;mag={ARC:12,BREACH:6,RAIL:4};reserve={ARC:120,BREACH:48,RAIL:32};trialTime=0;trialCheckpoint=0;clearTrialCourse();mode='trial';buildExpedition(getDailySeed()+'-INDUSTRIAL');
  // Time Attack is a pure movement course: remove combat and unlock every bulkhead.
  for(const enemy of enemies){foes.remove(enemy.root);disposeEnemy(enemy);}enemies=[];clearEnemyProjectiles();clearPickups();
  for(const door of expeditionDoors){const li=colliders.indexOf(door.leftCollider);if(li>=0)colliders.splice(li,1);const ri=colliders.indexOf(door.rightCollider);if(ri>=0)colliders.splice(ri,1);door.left.position.x=-8.2;door.right.position.x=8.2;door.open=true;}
