@@ -6,6 +6,7 @@ import { formatCareerDistance, getDailySeed, loadCareer, recordLegacyRun, update
 import { generateIndustrialExpedition, type IndustrialExpedition, type IndustrialRoom, type IndustrialShard } from './expedition';
 import { ECHO_MAX_SAMPLES, ECHO_SAMPLE_INTERVAL, loadEcho, sampleEcho, saveEcho, type EchoRecording, type EchoSample } from './echo';
 import { getTrialMedal, loadTrialBest, loadTrialSplits, saveTrialSplits, saveTrialTime, TRIAL_CHECKPOINTS, TRIAL_FINISH_Z } from './trials';
+import { buildGauntletCourse } from './game/duel/GauntletCourse';
 import './style.css';
 
 let career: CareerProfile = loadCareer();
