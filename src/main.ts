@@ -129,7 +129,8 @@ function makeSurfaceTexture(base:string,accent:string,repeat:number){
  // Deterministic layered finish: satin metal, fine grain, recessed panel seams and fasteners.
  let seed=0x4f1bbcdc;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
  ctx.fillStyle=base;ctx.fillRect(0,0,512,512);
- // Keep the base layer uniform so the repeated tile does not reveal a diagonal seam.\n for(let i=0;i<14500;i++){
+ // Keep the base layer uniform so the repeated tile does not reveal a diagonal seam.
+ for(let i=0;i<14500;i++){
   const light=random()>.53;ctx.fillStyle=light?'rgba(225,239,248,.045)':'rgba(0,0,0,.075)';
   const x=random()*512,y=random()*512,w=light?random()*2.2+.35:random()*1.4+.25;
   ctx.fillRect(x,y,w,light ? .7 : 1.4);
