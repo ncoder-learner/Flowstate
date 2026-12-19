@@ -4,7 +4,6 @@ export interface CourseCollider {
   bounds: THREE.Box3;
   kind: 'platform' | 'wall' | 'obstacle';
 }
-
 export interface CourseCheckpoint {
   id: number;
   position: THREE.Vector3;
@@ -12,7 +11,6 @@ export interface CourseCheckpoint {
   minHeight: number;
   maxHeight: number;
 }
-
 export interface GauntletCourse {
   root: THREE.Group;
   colliders: CourseCollider[];
@@ -23,224 +21,144 @@ export interface GauntletCourse {
 }
 
 const MAT = {
-  floor: new THREE.MeshStandardMaterial({ color: 0x263541, roughness: 0.72, metalness: 0.38 }),
-  edge: new THREE.MeshStandardMaterial({ color: 0x354a58, roughness: 0.48, metalness: 0.58 }),
-  orange: new THREE.MeshStandardMaterial({ color: 0xe17430, emissive: 0x6b2c0c, emissiveIntensity: 0.75, roughness: 0.36, metalness: 0.3 }),
-  cyan: new THREE.MeshStandardMaterial({ color: 0x48d8ff, emissive: 0x0b526a, emissiveIntensity: 0.9, roughness: 0.32, metalness: 0.25 }),
-  dark: new THREE.MeshStandardMaterial({ color: 0x111b24, roughness: 0.6, metalness: 0.45 }),
+  deck: new THREE.MeshStandardMaterial({ color: 0x263744, roughness: 0.48, metalness: 0.62 }),
+  side: new THREE.MeshStandardMaterial({ color: 0x111c27, roughness: 0.58, metalness: 0.72 }),
+  edge: new THREE.MeshStandardMaterial({ color: 0x536a78, roughness: 0.4, metalness: 0.72 }),
+  orange: new THREE.MeshStandardMaterial({ color: 0xe17430, emissive: 0x6b2c0c, emissiveIntensity: 0.72, roughness: 0.34, metalness: 0.35 }),
+  cyan: new THREE.MeshStandardMaterial({ color: 0x48d8ff, emissive: 0x0b526a, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.28 }),
+  glass: new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
+  black: new THREE.MeshStandardMaterial({ color: 0x080e15, roughness: 0.72, metalness: 0.3 }),
 };
 
-function addBox(
-  root: THREE.Group,
-  colliders: CourseCollider[],
-  size: THREE.Vector3,
-  position: THREE.Vector3,
-  material: THREE.Material,
-  kind: CourseCollider['kind'] = 'platform',
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), material);
-  mesh.position.copy(position);
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
+function box(root: THREE.Group, colliders: CourseCollider[], x: number, y: number, z: number,
+  sx: number, sy: number, sz: number, material: THREE.Material, kind: CourseCollider['kind'] = 'platform',
+  solid = true): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), material);
+  mesh.position.set(x, y, z);
   root.add(mesh);
-  colliders.push({
-    bounds: new THREE.Box3().setFromCenterAndSize(position, size),
-    kind,
-  });
+  if (solid) colliders.push({ bounds: new THREE.Box3().setFromCenterAndSize(mesh.position, new THREE.Vector3(sx, sy, sz)), kind });
   return mesh;
 }
-
-function addGate(root: THREE.Group, z: number, index: number, finish = false): void {
-  const material = finish ? MAT.orange : MAT.cyan;
-  const width = finish ? 7.2 : 6.4;
-  const height = finish ? 5.2 : 4.7;
-  const postSize = finish ? 0.22 : 0.16;
+function beam(root: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THREE.Material): THREE.Mesh {
+  const delta = b.clone().sub(a);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 6), material);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+  root.add(mesh);
+  return mesh;
+}
+function gate(root: THREE.Group, z: number, finish = false): void {
+  const color = finish ? MAT.orange : MAT.cyan;
+  const width = finish ? 8 : 7;
+  const height = finish ? 6.1 : 5.2;
   for (const side of [-1, 1]) {
-    addBox(root, [], new THREE.Vector3(postSize, height, 0.22), new THREE.Vector3(side * width / 2, height / 2, z), material);
+    box(root, [], side * width / 2, height / 2, z, 0.2, height, 0.24, color, 'obstacle', false);
   }
-  addBox(root, [], new THREE.Vector3(width, 0.16, 0.22), new THREE.Vector3(0, height, z), material);
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(finish ? 2.65 : 2.2, finish ? 0.12 : 0.085, 8, 32),
-    new THREE.MeshBasicMaterial({ color: finish ? 0xe17430 : 0x48d8ff, transparent: true, opacity: 0.82 }),
-  );
-  ring.position.set(0, finish ? 2.45 : 2.25, z);
+  box(root, [], 0, height, z, width, 0.18, 0.24, color, 'obstacle', false);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(finish ? 2.8 : 2.35, finish ? 0.13 : 0.09, 8, 40),
+    new THREE.MeshBasicMaterial({ color: finish ? 0xe17430 : 0x48d8ff, transparent: true, opacity: 0.86 }));
+  ring.position.set(0, finish ? 2.8 : 2.55, z);
   root.add(ring);
-  const marker = new THREE.Mesh(
-    new THREE.BoxGeometry(0.9, 0.08, 0.08),
-    new THREE.MeshBasicMaterial({ color: finish ? 0xe17430 : 0x48d8ff }),
-  );
-  marker.position.set(0, height + 0.22, z);
-  root.add(marker);
-  marker.userData.checkpoint = index;
 }
 
 export function buildGauntletCourse(): GauntletCourse {
   const root = new THREE.Group();
-  root.name = 'FLOWSTATE_THE_GAUNTLET';
+  root.name = 'FLOWSTATE_GAUNTLET_V2';
   const colliders: CourseCollider[] = [];
 
-  // A 96 m route: wide launch, elevated momentum line, then a tight technical finish.
-  addBox(root, colliders, new THREE.Vector3(12, 0.6, 18), new THREE.Vector3(0, -0.3, -2), MAT.floor);
-  addBox(root, colliders, new THREE.Vector3(8, 0.6, 14), new THREE.Vector3(0, 0.1, -18), MAT.floor);
-  addBox(root, colliders, new THREE.Vector3(6, 0.6, 16), new THREE.Vector3(0, 1.5, -34), MAT.floor);
-  addBox(root, colliders, new THREE.Vector3(8, 0.6, 18), new THREE.Vector3(0, 0.3, -52), MAT.floor);
-  addBox(root, colliders, new THREE.Vector3(10, 0.6, 16), new THREE.Vector3(0, 0.0, -70), MAT.floor);
-  addBox(root, colliders, new THREE.Vector3(12, 0.6, 14), new THREE.Vector3(0, 0.0, -85), MAT.floor);
-
-  // Side rails and architectural frames keep the route readable at high speed.
-  for (const z of [-4, -17, -33, -51, -69, -84]) {
-    const half = 5.15;
+  // Route design: launch deck -> offset transfer -> elevated checkpoint -> split route ->
+  // descending transfer -> final exposed sprint. Gaps are intentionally jumpable at speed.
+  const decks = [
+    [0, 0, -1, 10.5, 0.6, 15],
+    [-2.0, 1.15, -14.0, 5.4, 0.6, 8.0],
+    [0, 1.15, -22.5, 7.2, 0.6, 8.5],
+    [0, 2.15, -40.0, 7.4, 0.6, 11.0],
+    [0, 0.65, -55.0, 7.5, 0.6, 9.0],
+    [0, 1.35, -69.5, 7.8, 0.6, 10.0],
+    [0, 0, -86.0, 10.5, 0.6, 17.0],
+  ] as const;
+  for (const [x, y, z, sx, sy, sz] of decks) {
+    box(root, colliders, x, y, z, sx, sy, sz, MAT.deck);
+    box(root, [], x, y - 0.34, z, sx + 0.18, 0.12, sz + 0.16, MAT.side, 'obstacle', false);
+    // bright edge strips make platform boundaries readable at speed
     for (const side of [-1, 1]) {
-      addBox(root, colliders, new THREE.Vector3(0.24, 2.4, 12), new THREE.Vector3(side * half, 1.2, z), MAT.edge, 'wall');
+      box(root, [], x + side * (sx / 2 - 0.08), y + 0.035, z, 0.09, 0.07, sz - 0.2, side < 0 ? MAT.cyan : MAT.orange, 'obstacle', false);
     }
   }
 
-  // Architectural ribs frame the route without adding collision cost.
-  for (const z of [-8, -27, -47, -66, -86]) {
+  // Main-route alignment platforms around each checkpoint.
+  // The first offset transfer demands a lateral correction; later sections demand timed jumps.
+  box(root, colliders, -1.1, 1.15, -18.1, 3.8, 0.5, 4.2, MAT.edge);
+  box(root, colliders, 1.2, 2.15, -47.5, 3.8, 0.5, 4.2, MAT.edge);
+  box(root, colliders, -1.0, 1.35, -75.0, 4.0, 0.5, 4.0, MAT.edge);
+
+  // High-risk bypass: narrow elevated right-hand line saves distance but demands a clean transfer.
+  box(root, colliders, 3.65, 2.7, -30.0, 2.0, 0.5, 8.0, MAT.orange);
+  box(root, colliders, 3.45, 2.7, -38.8, 2.0, 0.5, 6.0, MAT.orange);
+  box(root, colliders, 2.2, 2.15, -44.0, 2.4, 0.5, 4.2, MAT.edge);
+  // A short connector makes the bypass a real alternative, not a dead-end decoration.
+  box(root, colliders, 1.9, 2.15, -48.2, 2.4, 0.5, 4.0, MAT.orange);
+
+  // Technical transfer frames: thick structural ribs and diagonal tension members.
+  for (const z of [-8, -27, -51, -78, -94]) {
     for (const side of [-1, 1]) {
-      addBox(root, [], new THREE.Vector3(0.18, 5.8, 0.22), new THREE.Vector3(side * 5.75, 2.9, z), MAT.dark, 'obstacle');
-      addBox(root, [], new THREE.Vector3(0.75, 0.12, 0.24), new THREE.Vector3(side * 5.75, 5.65, z), MAT.orange, 'obstacle');
+      box(root, [], side * 6.5, 3.7, z, 0.38, 7.4, 0.42, MAT.side, 'obstacle', false);
+      box(root, [], side * 6.5, 7.35, z, 1.0, 0.12, 0.55, MAT.orange, 'obstacle', false);
+      beam(root, new THREE.Vector3(side * 6.3, 6.7, z - 3.2), new THREE.Vector3(side * 4.6, 2.1, z + 2.5), 0.055, MAT.edge);
     }
-    addBox(root, [], new THREE.Vector3(11.5, 0.16, 0.24), new THREE.Vector3(0, 5.7, z), MAT.edge, 'obstacle');
+    box(root, [], 0, 7.25, z, 13, 0.14, 0.42, MAT.side, 'obstacle', false);
   }
 
-  // Directional floor chevrons give players a readable visual line at speed.
-  const stripeMaterial = new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: 0.68 });
-  for (const [z, top] of [[-5, 0], [-17, 0.4], [-51, 0.6], [-69, 0.3], [-84, 0.3]] as const) {
-    for (const x of [-1.35, 0, 1.35]) {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 1.15), stripeMaterial);
-      stripe.position.set(x, top + 0.025, z);
-      stripe.rotation.y = x === 0 ? 0 : x < 0 ? -0.18 : 0.18;
-      root.add(stripe);
-    }
-  }
-
-  // Main route: low clearance beam, raised landing, and a pair of precision jumps.
-  addBox(root, colliders, new THREE.Vector3(5.4, 0.35, 0.5), new THREE.Vector3(0, 2.08, -12), MAT.orange, 'obstacle');
-  addBox(root, colliders, new THREE.Vector3(3.8, 0.45, 5.2), new THREE.Vector3(-0.8, 2.05, -31), MAT.edge);
-  addBox(root, colliders, new THREE.Vector3(3.6, 0.45, 5.0), new THREE.Vector3(1.0, 1.25, -45), MAT.edge);
-  addBox(root, colliders, new THREE.Vector3(5.2, 0.45, 3.8), new THREE.Vector3(0, 0.95, -61), MAT.edge);
-
-  // Optional risk line: elevated right-side shortcut with a narrower landing.
-  addBox(root, colliders, new THREE.Vector3(2.2, 0.45, 7.0), new THREE.Vector3(3.9, 2.1, -39), MAT.orange);
-  addBox(root, colliders, new THREE.Vector3(2.0, 0.45, 5.5), new THREE.Vector3(3.7, 2.0, -49), MAT.orange);
-
-  // Large visual anchors make the course legible from a distance.
-  for (const [z, color] of [[-22, 0x48d8ff], [-57, 0xe17430], [-77, 0x48d8ff]] as const) {
-    const frame = new THREE.Mesh(
-      new THREE.TorusGeometry(4.8, 0.075, 6, 40),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42 }),
-    );
-    frame.position.set(0, 4.2, z);
-    root.add(frame);
-  }
-
-
-  // Cinematic environment: an industrial raceway suspended inside a vast reactor chamber.
-  // Repeated architecture is instanced to keep draw calls low on older desktop GPUs and Quest.
+  // Suspended reactor structure: distant towers are instanced to keep draw calls controlled.
   const towerGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const towerMaterial = new THREE.MeshStandardMaterial({
-    color: 0x101c27, roughness: 0.82, metalness: 0.42,
-  });
-  const towerCount = 34;
-  const towers = new THREE.InstancedMesh(towerGeometry, towerMaterial, towerCount);
-  const towerDummy = new THREE.Object3D();
-  for (let i = 0; i < towerCount; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const row = Math.floor(i / 2);
-    const z = 8 - row * 7.1;
-    const height = 7 + (row % 4) * 3.5;
-    towerDummy.position.set(side * (9.5 + (row % 3) * 2.2), height / 2 - 0.2, z);
-    towerDummy.scale.set(2.2 + (row % 2) * 1.4, height, 3.8 + (row % 3));
-    towerDummy.rotation.set(0, (row % 2 ? 1 : -1) * 0.035, 0);
-    towerDummy.updateMatrix();
-    towers.setMatrixAt(i, towerDummy.matrix);
+  const towerMaterial = new THREE.MeshStandardMaterial({ color: 0x101b25, roughness: 0.78, metalness: 0.52 });
+  const towers = new THREE.InstancedMesh(towerGeometry, towerMaterial, 30);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 30; i++) {
+    const row = Math.floor(i / 2), side = i % 2 ? 1 : -1;
+    dummy.position.set(side * (10 + (row % 3) * 2.4), 4 + (row % 4) * 1.7, 7 - row * 7.1);
+    dummy.scale.set(2.2 + (row % 2), 8 + (row % 4) * 3, 3.5 + (row % 3));
+    dummy.rotation.set(0, side * 0.025, 0);
+    dummy.updateMatrix();
+    towers.setMatrixAt(i, dummy.matrix);
   }
   towers.instanceMatrix.needsUpdate = true;
-  towers.frustumCulled = true;
   root.add(towers);
 
-  // Long luminous guide rails establish scale and make the racing line readable.
-  const guideMaterial = new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: 0.78 });
-  const warmGuideMaterial = new THREE.MeshBasicMaterial({ color: 0xe17430, transparent: true, opacity: 0.9 });
-  for (const side of [-1, 1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 94), guideMaterial);
-    rail.position.set(side * 4.72, 0.06, -43);
-    root.add(rail);
-    const outerRail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 94), warmGuideMaterial);
-    outerRail.position.set(side * 5.72, 0.08, -43);
-    root.add(outerRail);
+  // Directional lighting bars and route telemetry, using shared materials and instancing.
+  const lightGeometry = new THREE.BoxGeometry(2.8, 0.09, 0.2);
+  const lights = new THREE.InstancedMesh(lightGeometry, MAT.cyan, 12);
+  for (let i = 0; i < 12; i++) {
+    dummy.position.set(0, 6.8, -4 - i * 7.8);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    lights.setMatrixAt(i, dummy.matrix);
+  }
+  lights.instanceMatrix.needsUpdate = true;
+  root.add(lights);
+
+  // Large route labels / hazard fins mark the transitions without obscuring the play space.
+  for (const [z, x, color] of [[-12, -4.5, 0x48d8ff], [-34, 4.9, 0xe17430], [-62, -4.8, 0x48d8ff], [-83, 4.8, 0xe17430]] as const) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.2, 1.4),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55 }));
+    fin.position.set(x, 2.2, z);
+    root.add(fin);
   }
 
-  // Inlaid floor panels and transverse timing marks add a clear sense of speed.
-  const panelMaterial = new THREE.MeshStandardMaterial({
-    color: 0x172633, roughness: 0.58, metalness: 0.58,
-    emissive: 0x07131c, emissiveIntensity: 0.55,
-  });
-  const panelGeometry = new THREE.BoxGeometry(7.5, 0.035, 0.12);
-  const panelCount = 42;
-  const floorPanels = new THREE.InstancedMesh(panelGeometry, panelMaterial, panelCount);
-  for (let i = 0; i < panelCount; i++) {
-    const z = -3 - i * 2.15;
-    towerDummy.position.set(0, 0.035, z);
-    towerDummy.rotation.set(0, 0, 0);
-    towerDummy.scale.set(1, 1, 1);
-    towerDummy.updateMatrix();
-    floorPanels.setMatrixAt(i, towerDummy.matrix);
-  }
-  floorPanels.instanceMatrix.needsUpdate = true;
-  root.add(floorPanels);
-
-  // Overhead luminaires create a repeating visual rhythm without real-time shadows.
-  const lampGeometry = new THREE.BoxGeometry(2.4, 0.09, 0.22);
-  const lampMaterial = new THREE.MeshBasicMaterial({ color: 0x8beaff });
-  const lampCount = 10;
-  const lamps = new THREE.InstancedMesh(lampGeometry, lampMaterial, lampCount);
-  for (let i = 0; i < lampCount; i++) {
-    towerDummy.position.set(0, 5.15, -5 - i * 9.1);
-    towerDummy.rotation.set(0, 0, 0);
-    towerDummy.scale.set(1, 1, 1);
-    towerDummy.updateMatrix();
-    lamps.setMatrixAt(i, towerDummy.matrix);
-  }
-  lamps.instanceMatrix.needsUpdate = true;
-  root.add(lamps);
-
-  // Small emissive pylons give the route a sense of depth beyond the playable floor.
-  const pylonGeometry = new THREE.CylinderGeometry(0.12, 0.2, 3.8, 6);
-  const pylonMaterial = new THREE.MeshStandardMaterial({
-    color: 0x1a3442, emissive: 0x0a536a, emissiveIntensity: 1.15,
-    roughness: 0.38, metalness: 0.62,
-  });
-  const pylonCount = 16;
-  const pylons = new THREE.InstancedMesh(pylonGeometry, pylonMaterial, pylonCount);
-  for (let i = 0; i < pylonCount; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const row = Math.floor(i / 2);
-    towerDummy.position.set(side * 7.1, 1.9, -7 - row * 11.2);
-    towerDummy.rotation.set(0, 0, 0);
-    towerDummy.scale.set(1, 1, 1);
-    towerDummy.updateMatrix();
-    pylons.setMatrixAt(i, towerDummy.matrix);
-  }
-  pylons.instanceMatrix.needsUpdate = true;
-  root.add(pylons);
-
+  // Checkpoint gates remain centered so crossing logic stays reliable across the route.
   const checkpoints: CourseCheckpoint[] = [
-    { id: 1, position: new THREE.Vector3(0, 2.2, -18), halfWidth: 3.2, minHeight: 0.25, maxHeight: 5.0 },
-    { id: 2, position: new THREE.Vector3(0, 2.2, -43), halfWidth: 3.2, minHeight: 0.25, maxHeight: 5.0 },
-    { id: 3, position: new THREE.Vector3(0, 2.2, -68), halfWidth: 3.6, minHeight: 0.25, maxHeight: 5.5 },
+    { id: 1, position: new THREE.Vector3(0, 2.4, -22.5), halfWidth: 3.2, minHeight: 0.2, maxHeight: 5.8 },
+    { id: 2, position: new THREE.Vector3(0, 3.2, -40), halfWidth: 3.2, minHeight: 0.2, maxHeight: 6.0 },
+    { id: 3, position: new THREE.Vector3(0, 2.4, -69.5), halfWidth: 3.4, minHeight: 0.2, maxHeight: 6.0 },
   ];
-  checkpoints.forEach((checkpoint, index) => addGate(root, checkpoint.position.z, index + 1));
-  const finishZ = -96;
-  addGate(root, finishZ, 4, true);
+  checkpoints.forEach(c => gate(root, c.position.z));
+  const finishZ = -98;
+  gate(root, finishZ, true);
 
   return {
-    root,
-    colliders,
-    checkpoints,
-    finishZ,
+    root, colliders, checkpoints, finishZ,
     start: new THREE.Vector3(0, 1.7, 7),
-    length: 103,
+    length: 105,
   };
 }
