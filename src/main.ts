@@ -21,6 +21,8 @@ let expeditionDoors: ExpeditionDoor[] = [];
 let fallStartY = 1.7;
 let expeditionLayout: IndustrialExpedition | null = null;
 let shardPickups: ShardPickup[] = [];
+let pendingExpeditionSpawns: { kind: Kind; position: THREE.Vector3 }[] = [];
+let expeditionSpawnCooldown = 0;
 let expeditionUnbanked = 0;
 let expeditionRoom = 0;
 let activatedRooms = new Set<number>();
@@ -91,7 +93,7 @@ app.innerHTML=String.raw`<canvas id="game"></canvas><div class="shell">
 
 const canvas=$('#game') as HTMLCanvasElement;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer,{optionalFeatures:['local-floor','bounded-floor','hand-tracking','dom-overlay'],domOverlay:{root:document.body}}));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(VRButton.createButton(renderer,{optionalFeatures:['local-floor','bounded-floor','hand-tracking','dom-overlay'],domOverlay:{root:document.body}}));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;renderer.shadowMap.enabled=false;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080d14);scene.fog=new THREE.FogExp2(0x080d14,.0017);
 const studioEnvironment=new RoomEnvironment();
 const environmentGenerator=new THREE.PMREMGenerator(renderer);
@@ -577,6 +579,7 @@ function addParkourRoute(room:IndustrialRoom){
  roomObjectivePickups.push({root,roomIndex:Number(room.id.split('-').pop())-1,baseY:target.top+1.05,collected:false});
 }
 function buildExpedition(seed:string){
+ pendingExpeditionSpawns=[];expeditionSpawnCooldown=0;
  currentExpeditionSeed=seed;disposeEchoActor(echoGhost);disposeEchoActor(echoRelayGroup);echoGhost=null;echoRelayGroup=null;echoRelayActivated=false;echoPlayTime=0;echoElapsed=0;echoSampleAccumulator=0;echoSamples=[];
  clearPickups();clearShardPickups();clearRoomObjectives();clearEnemyProjectiles();clearKineticBarriers();launchPads.length=0;explosives.length=0;hazardTimer=0;hazardHitCooldown=0;hazardCycle=-1;hazardBeam.visible=false;
  for(const light of arenaLights)scene.remove(light);arenaLights.length=0;
@@ -617,7 +620,8 @@ function updateExpedition(dt:number){
  updateEchoPlayback(dt);
  if(extractionPromptCooldown>0)extractionPromptCooldown=Math.max(0,extractionPromptCooldown-dt);
  if(position.z>-9)expeditionRoom=0;else if(position.z>-35)expeditionRoom=1;else if(position.z>-61)expeditionRoom=2;else expeditionRoom=3;
- if(!activatedRooms.has(expeditionRoom)){activatedRooms.add(expeditionRoom);const room=expeditionLayout.rooms[expeditionRoom];for(const hostile of room.hostiles)spawnAtClearPoint(hostile.kind,new THREE.Vector3(hostile.x,hostile.kind==='DRONE'?3:0,hostile.z));if(room.hostiles.length)note('SECURITY RESPONSE // '+room.hostiles.length+' HOSTILES DEPLOYED');}
+ if(!activatedRooms.has(expeditionRoom)){activatedRooms.add(expeditionRoom);const room=expeditionLayout.rooms[expeditionRoom];for(const hostile of room.hostiles)pendingExpeditionSpawns.push({kind:hostile.kind,position:new THREE.Vector3(hostile.x,hostile.kind==='DRONE'?3:0,hostile.z)});if(room.hostiles.length)note('SECURITY RESPONSE // INCOMING WAVE');}
+ if(pendingExpeditionSpawns.length){expeditionSpawnCooldown-=dt;if(expeditionSpawnCooldown<=0){const next=pendingExpeditionSpawns.shift()!;spawnAtClearPoint(next.kind,next.position);expeditionSpawnCooldown=.28;}}
  for(const door of expeditionDoors){if(!door.open)continue;door.progress=Math.min(1,door.progress+dt*1.35);const slide=door.progress*5.4;door.left.position.x=-2.525-slide;door.right.position.x=2.525+slide;}
  for(const item of roomObjectivePickups){if(item.collected)continue;item.root.rotation.y+=dt*1.4;item.root.position.y=item.baseY+Math.sin(performance.now()*.0025+item.roomIndex)*.14;if(item.root.position.distanceTo(position)<1.85){item.collected=true;item.root.visible=false;expeditionUnbanked+=1;const door=expeditionDoors.find(d=>d.roomIndex===item.roomIndex);if(door&&!door.open){door.open=true;colliders.splice(colliders.indexOf(door.leftCollider),1);colliders.splice(colliders.indexOf(door.rightCollider),1);}note(item.roomIndex===3?'VAULT CORE SECURED // EXTRACTION SIGNAL ACTIVE // +1 DATA':'ROOM CORE SECURED // +1 DATA // BULKHEAD OPENING');sound(880,.2,'sine',.06);}}
   const beaconDistance=Math.hypot(position.x-expeditionLayout.extraction.x,position.z-expeditionLayout.extraction.z);
@@ -976,8 +980,15 @@ document.addEventListener('keyup',e=>keys.delete(e.code));document.addEventListe
 window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b=>b.addEventListener('click',()=>{const a=b.dataset.action;if(a==='play')startExpedition();if(a==='trial')startTrial();if(a==='retry-trial')startTrial();if(a==='next-expedition')startExpedition(false);if(a==='daily')startExpedition(true);if(a==='training')start(true);if(a==='resume')ui(resumeMode);if(a==='restart'){if(lastRunWasTrial)startTrial();else if(lastRunWasExpedition)startExpedition(lastRunWasDailyExpedition);else start(trainingRun,dailySession);}if(a==='retry'){if(lastRunWasTrial)startTrial();else if(lastRunWasExpedition)startExpedition(lastRunWasDailyExpedition);else start(trainingRun,dailySession);}if(a==='upgrade-damage')nextStage('damage');if(a==='upgrade-fire')nextStage('fire');if(a==='upgrade-health')nextStage('health');if(a==='upgrade-ability')nextStage('ability');if(a==='menu'){clearTrialCourse();ui('menu');}if(a==='settings'){settingsReturn=mode;ui('settings');}if(a==='settings-back'){baseFov=Number(($('#fov') as HTMLInputElement).value);camera.fov=baseFov;camera.updateProjectionMatrix();localStorage.setItem('flowstate-settings-v1',JSON.stringify({sens:($('#sens') as HTMLInputElement).value,fov:baseFov,quality:($('#quality') as HTMLSelectElement).value,motion:($('#motion') as HTMLInputElement).checked}));ui(settingsReturn);}if(a==='archive'){renderArchive();ui('archive');}if(a==='research'){renderResearch();ui('research');}if(a==='stats'){const rows=[['RUNS',save.runs],['BEST STAGE',save.highestStage],['BEST SCORE',save.highestScore],['TOTAL KILLS',save.kills],['DISTANCE',save.distance+' m'],['BEST COMBO','x'+save.longestCombo.toFixed(1)],['TOP SPEED',save.highestSpeed.toFixed(1)+' m/s'],['BOSSES',save.bossesDefeated]];$('#statgrid').innerHTML=rows.map(([k,v])=>'<div class="stat"><small>'+k+'</small><b>'+v+'</b></div>').join('');ui('stats');}}));
 $('#research-modules-list').addEventListener('click',event=>{const button=(event.target as HTMLElement).closest<HTMLButtonElement>('[data-module-purchase]');if(button)purchaseResearchModule(button.dataset.modulePurchase||'');});
-($('#quality') as HTMLSelectElement).addEventListener('change',e=>{const q=(e.target as HTMLSelectElement).value;renderer.setPixelRatio(Math.min(devicePixelRatio,q==='high'?1.5:q==='medium'?1:.7));renderer.shadowMap.enabled=q!=='low';sun.shadow.mapSize.set(q==='high'?2048:1024,q==='high'?2048:1024);sun.shadow.needsUpdate=true;});
-try{const pref=JSON.parse(localStorage.getItem('flowstate-settings-v1')||'{}');if(pref.sens)($('#sens') as HTMLInputElement).value=String(pref.sens);if(pref.fov){baseFov=Number(pref.fov);camera.fov=baseFov;camera.updateProjectionMatrix();($('#fov') as HTMLInputElement).value=String(baseFov);}if(pref.quality){($('#quality') as HTMLSelectElement).value=pref.quality;renderer.setPixelRatio(Math.min(devicePixelRatio,pref.quality==='high'?1.5:pref.quality==='medium'?1:.7));renderer.shadowMap.enabled=pref.quality!=='low';sun.shadow.mapSize.set(pref.quality==='high'?2048:1024,pref.quality==='high'?2048:1024);}if(pref.motion!==undefined)($('#motion') as HTMLInputElement).checked=!!pref.motion;}catch{}
+function applyGraphicsQuality(q:string){
+ const pixelCap=q==='high'?1.5:q==='low'?1:1.25;
+ renderer.setPixelRatio(Math.min(devicePixelRatio,pixelCap));
+ renderer.shadowMap.enabled=q==='high';
+ const shadowSize=q==='high'?1536:1024;
+ sun.shadow.mapSize.set(shadowSize,shadowSize);sun.shadow.needsUpdate=true;
+}
+($('#quality') as HTMLSelectElement).addEventListener('change',e=>applyGraphicsQuality((e.target as HTMLSelectElement).value));
+try{const pref=JSON.parse(localStorage.getItem('flowstate-settings-v1')||'{}');if(pref.sens)($('#sens') as HTMLInputElement).value=String(pref.sens);if(pref.fov){baseFov=Number(pref.fov);camera.fov=baseFov;camera.updateProjectionMatrix();($('#fov') as HTMLInputElement).value=String(baseFov);}const memory=(navigator as Navigator&{deviceMemory?:number}).deviceMemory||8;const recommended=(navigator.hardwareConcurrency||8)<=4||memory<=4?'low':'medium';const quality=pref.quality||recommended;($('#quality') as HTMLSelectElement).value=quality;applyGraphicsQuality(quality);if(pref.motion!==undefined)($('#motion') as HTMLInputElement).checked=!!pref.motion;}catch{}
 arenaInit();
 function arenaInit(){mode='menu';buildArena();ui('menu');}
 
