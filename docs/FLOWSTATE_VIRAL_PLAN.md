@@ -100,6 +100,7 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 | Phase | Build | Gate to move on |
 |---|---|---|
 | 0. Finish and freeze | Finish the current Gauntlet pass. Hide frozen modes behind a secondary menu. Create or update CLAUDE.md | Neal says the Gauntlet is fun |
+| 0.5. Movement Identity | Tap Shift toggles sprint; slide on Ctrl (Shift never slides). Uncapped skill speed: perfect landings, slide-jumps and dashes add speed with soft diminishing returns (beginner stays at sprint, a skilled chain reaches 2–3×). Slide is the speed tool: accelerates downhill, bleeds slowly on flat, boost on slide-jump; slopes in the course. Perfect landing window with flash and sound. Speed meter with stages, top stage FLOWSTATE, cheap effects. Course lines redesigned: blue clearable at sprint without tricks, orange only with built-up speed; jump-limit table re-derived and check:gauntlet validates blue at base speed and orange at skilled-chain speed. Beginner vs expert gap visibly huge | Neal says the movement feels special and the Gauntlet is fun |
 | 1. Daily Run MVP | Segment library, date-seeded generator, validator coverage, auto-sprint, instant restart, perfect landing, tiers, share card, Daily Run as the landing screen | Works end to end for 7 straight days locally |
 | 2. Online + private beta | Backend, leaderboard, ghost upload, beat-my-ghost links, percentile, Rare Lines, streaks, Chromebook performance pass | 20–50 testers, most still playing on day 7, people share unprompted |
 | 3. Public launch features | Auto vertical clip export, fail cam, link preview images, ghost crowd and fall heatmap, phone touch controls and phone board, streamer mode | Neal approves launch |
@@ -115,3 +116,7 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 - Graphics need a big upgrade, but never at the cost of Chromebook or Quest performance.
 - Orbs in the Gauntlet need a clear on-screen purpose or must be removed.
 - Fix the broken text encoding, strings like `â—†` and `â€”`.
+- (Phase 0 playtest) Orange must be harder than blue: blue forgiving at normal sprint, orange only with built speed.
+- (Phase 0 playtest) It must not feel like a normal parkour game: speed has to be special and streamer-worthy.
+- (Phase 0 playtest) Sprint is a Shift toggle, slide is Ctrl, Shift never slides. Slide must be useful.
+- (Phase 0 playtest) Dashes feel good now and sprint is noticeable: keep that.

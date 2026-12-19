@@ -1,47 +1,51 @@
 /*
  * ============================================================================
- * FLOWSTATE GAUNTLET V4 — JUMP LIMITS (derived, not guessed)
+ * FLOWSTATE GAUNTLET V5: MOMENTUM (Phase 0.5, Movement Identity)
  * ============================================================================
- * Source: main.ts movePlayer() + src/config.ts FEEL, simulated at the fixed
- * 1/120 s step (see GauntletLimits.ts for the full table and the checker).
+ * A descending course: five sections from 71 m down to the finish at 0 m.
+ * Every section starts on a wide hub with a cyan gate and splits:
  *
- *   gravity 22 m/s² · ground jump vy 11.2 · slide jump vy 11.8 · air jump vy 10.4
- *   speed caps: walk 9.5 · sprint 12.5 · slide 14 (0.82 s) · slide-jump carry 15.5 (0.18 s)
- *   air dash: redirects horizontal speed along the view at max(23, speed + 9), cap 25,
- *     held 0.25 s then eased to the run cap over 0.35 s; vy = max(vy, 3.0) and the
- *     first 0.22 s at 0.3 × gravity (a short glide)
- *   No step-up: any ledge > 0.04 m above the feet blocks horizontal movement.
- *   No fall damage in trial mode.
+ *   BLUE (left, x -9..-3): forgiving. Short hops (4.5 m gaps, 1-2 m down),
+ *     step-downs onto long platforms, one gentle walk ramp. Every link is
+ *     cleared by a plain jump at 9.5 or 12.5 m/s, jumping up to 1.5 m early
+ *     (`beginnerLanding`). No tricks needed.
  *
- *   Edge-to-edge gap (m) clearable at equal height / max feet rise (m):
- *     plain jump (walk 9.5)     9.8 m    rise 2.90
- *     sprint jump (12.5)       12.9 m    rise 2.90
- *     slide jump               14.0 m    rise 3.21
- *     sprint jump + air dash   24.8 m    rise ~4.0 (15.6 m gap at +4 m)
- *     sprint jump + air jump   24.8 m    rise 5.40
- *     slide jump + air jump    26.0 m    rise 5.72
- *     sprint + air jump + dash 36.8 m    rise 5.40+
- *   Drops (sprint jump): -2 m → 14.8 m · -4 m → 16.4 m · -6 m → 17.7 m · -10 m → 20.0 m
- *   Max drop: unlimited (no fall damage); horizontal speed is kept on landing.
+ *   ORANGE (right, x 2..10): only for built-up speed. Hold Ctrl and slide down
+ *     the chute (sliding downhill accelerates), slide-jump off the lip (+speed),
+ *     air jump, air dash (+speed). The gaps (44-62 m) are longer than the whole
+ *     skill kit reaches from sprint speed, so speed from the chute (and, in
+ *     section 2, from a perfect landing) is required.
  *
- *   Placement rule: every link's gap <= 0.9 × the simulated limit for its
- *   declared move (`npm run check:gauntlet` enforces this and simulates every
- *   launch pad flight). The controller adds ~0.7 m of edge overhang on top.
- *   Orange (fast) lines must be risky but fair: gap <= 0.8 × limit, landing
- *   >= 2.5 m wide, rise <= 85% of the move's max rise, and a forward-holding
- *   runner (12.5 or 14.3 m/s, jumping 0–1 m early) must clear the face and land
- *   inside the deck (`landingWindow`, all enforced). Rising hops land 8–12 m out:
- *   short pillar caps are unlandable at speed.
+ * Limits are simulated from the real controller (GauntletLimits.ts on top of
+ * src/game/Momentum.ts); `npm run check:gauntlet` validates every link:
+ *   blue:   gap <= 75% of the sprint-jump reach and <= 90% of the walk-jump reach,
+ *           and every beginner takeoff lands;
+ *   orange: gap > 104% of the full kit's reach at sprint speed (needs built speed),
+ *           gap <= 85% of the reach at the speed the run-up chute gives from a cold
+ *           12.5 m/s entry (chain links: from the previous perfect landing),
+ *           and a dash-timing window of >= 0.25 s lands at that speed and at +4 m/s.
+ * Falling below a section's void height respawns at the last gate (+2.5 s).
  * ============================================================================
  */
 import * as THREE from 'three';
+import type { RampSurface } from '../Momentum';
 import type { DeckRect, Move, PadSpec } from './GauntletLimits';
 import { addDepthShade, addFlowPulse, BEAM_GEOMETRY, BEAM_MATERIAL, DECK_MATERIAL, getAbyss, getDust, getSky, makeSign, makeTowerMaterial, type SignKind } from './GauntletVisuals';
 
 export type DeckKind = 'main' | 'safe' | 'risk' | 'recovery';
 export type DeckStyle = 'slab' | 'pylon' | 'beam';
 export interface CourseDeck extends DeckRect { section: number; kind: DeckKind; thickness: number; style: DeckStyle }
-export interface CourseLink { from: string; to: string; move: Move | 'pad'; line: 'safe' | 'fast' | 'recovery'; note?: string }
+/** A slope along z: top is yA at z = zA and yB at z = zB. */
+export interface CourseRamp { id: string; section: number; kind: 'safe' | 'risk'; x0: number; x1: number; zA: number; yA: number; zB: number; yB: number }
+export interface CourseLink {
+  from: string; to: string; move: Move | 'pad'; line: 'safe' | 'fast' | 'recovery'; note?: string;
+  /** ramp links: the ramp joining the two decks. */
+  via?: string;
+  /** send links: the run-up (ramp ids then the lip deck) slid before takeoff. */
+  runup?: string[];
+  /** send links: entry speed comes from this earlier send's landing (perfect landing chain). */
+  chainFrom?: number;
+}
 export interface CoursePad extends PadSpec { id: string; target: string; radius: number }
 export interface CourseSign { x: number; z: number; y: number; kind: SignKind }
 export interface CourseObstacle { x0: number; x1: number; z0: number; z1: number; bottom: number; top: number }
@@ -56,11 +60,12 @@ export interface CourseCheckpoint {
   respawn: THREE.Vector3;
   respawnYaw: number;
 }
-export interface CourseSection { name: string; setPiece: string; hint: string; zStart: number; zEnd: number }
+export interface CourseSection { name: string; setPiece: string; hint: string; zStart: number; zEnd: number; voidY: number }
 
 export interface GauntletLayout {
   id: string;
   decks: CourseDeck[];
+  ramps: CourseRamp[];
   obstacles: CourseObstacle[];
   links: CourseLink[];
   pads: CoursePad[];
@@ -70,149 +75,179 @@ export interface GauntletLayout {
   start: { x: number; z: number; deck: string; yaw: number };
   sections: CourseSection[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  voidY: number;
+  /** Kept for the controller; the descending course uses per-section void heights instead. */
   heavyGravityBelowY: number;
 }
 
 const deck = (id: string, section: number, kind: DeckKind, x0: number, x1: number, z0: number, z1: number, top: number,
   style: DeckStyle = 'slab', thickness = 0.6): CourseDeck => ({ id, section, kind, x0, x1, z0, z1, top, style, thickness });
+const minZ = (d: { z0: number; z1: number }) => Math.min(d.z0, d.z1);
+const maxZ = (d: { z0: number; z1: number }) => Math.max(d.z0, d.z1);
 
-/**
- * Route: travel is toward -Z. Five sections, each with a safe/slow line (cyan)
- * and a fast/high-risk line (orange), lower recovery decks with launch pads
- * that return the runner to the route for a time cost instead of a restart.
- */
-export const GAUNTLET_LAYOUT: GauntletLayout = {
-  id: 'gauntlet-v4-fair',
-  decks: [
-    // 01 LAUNCH GANTRY — build speed under the gantries, first air-jump decision.
-    deck('start', 0, 'main', -5, 5, 8, -18, 0),
-    deck('s1_a', 0, 'safe', -12, -6, -24, -32, 0.8),
-    deck('s1_b', 0, 'safe', -17, -11, -37, -47, 1.6),
-    deck('s1_c', 0, 'safe', -17, -11, -51, -60, 1.5),
-    deck('s1_beam', 0, 'risk', 0.6, 4.2, -32, -52, 1.5, 'beam'),
-    deck('s1_service', 0, 'recovery', -17, 7, -22, -54, -3.5),
-    deck('plaza', 0, 'main', -6, 6, -58, -74, 1.5),
-    // 02 COOLANT PYLONS — zig-zag pylon caps (technical) vs the narrow pipe rack.
-    deck('p1', 1, 'safe', -9.7, -6.3, -79, -82.4, 2.2, 'pylon'),
-    deck('p2', 1, 'safe', -1.7, 1.7, -87, -90.4, 2.9, 'pylon'),
-    deck('p3', 1, 'safe', -10.2, -6.8, -95, -98.4, 3.6, 'pylon'),
-    deck('p4', 1, 'safe', -2.2, 1.2, -103, -106.4, 4.3, 'pylon'),
-    deck('p5', 1, 'safe', -10.2, -6.8, -111, -114.4, 4.3, 'pylon'),
-    deck('p6', 1, 'safe', -3.7, -0.3, -119, -122.4, 3.6, 'pylon'),
-    deck('rack', 1, 'risk', 2.8, 6.0, -83, -119, 4.0, 'beam'),
-    deck('basin2a', 1, 'recovery', -13, 8, -78, -100, -4),
-    deck('ledge2', 1, 'recovery', -13, -9, -101.5, -107, 3.6),
-    deck('basin2b', 1, 'recovery', -10, 8, -106, -125, -4),
-    deck('pump', 1, 'main', -6, 6, -128, -150, 3),
-    // 03 REACTOR CHASM — dramatic +9 m transfer: slow lift tower + long ledge (safe) vs three rising orange girders (risk).
-    deck('ledge3', 2, 'safe', -13, -3, -157.5, -184, 8),
-    deck('chasm', 2, 'recovery', -13, 8, -152, -189, -4),
-    deck('g1', 2, 'risk', -1.5, 1.5, -153.8, -162, 5.25, 'beam'),
-    deck('g2', 2, 'risk', -1.5, 1.5, -165.8, -174, 7.5, 'beam'),
-    deck('g3', 2, 'risk', -1.5, 1.5, -177.8, -186, 9.75, 'beam'),
-    deck('crane', 2, 'main', -6, 6, -190, -208, 12),
-    // 04 CASCADE SPILLWAY — 10 m speed-keeping drop (risk) vs zig-zag terraces; then flow gaps.
-    deck('t1', 3, 'safe', -14, -8, -212, -222, 9.5),
-    deck('t2', 3, 'safe', -4, 2, -226, -236, 7),
-    deck('t3', 3, 'safe', -14, -8, -240, -250, 4.5),
-    deck('t4', 3, 'safe', -4, 2, -254, -264, 2),
-    deck('spill', 3, 'risk', 2.5, 6.5, -222, -258, 2, 'beam'),
-    deck('basin4a', 3, 'recovery', -16, 8, -211, -265, -4),
-    deck('run4', 3, 'main', -6, 6, -268, -280, 0),
-    deck('fa', 3, 'main', -5, 5, -288, -298, 0),
-    deck('basin4b', 3, 'recovery', -8, 8, -282, -304, -5),
-    deck('fb', 3, 'main', -6, 6, -306, -318, 0),
-    // 05 EXHAUST RUN — the big send (air jump + late dash) vs the left stairs and service lift.
-    deck('e1', 4, 'safe', -13, -7, -324, -334, 1),
-    deck('e2', 4, 'safe', -17, -11, -339, -349, 2),
-    deck('e3', 4, 'safe', -13, -6, -356, -364, 5.5),
-    deck('x1', 4, 'risk', 0.5, 4.5, -330, -348, 1.5, 'beam'),
-    deck('basin5', 4, 'recovery', -14, 8, -321, -363, -4),
-    deck('finish', 4, 'main', -7, 7, -372, -394, 2),
-  ],
-  obstacles: [
-    // Pipe-rack hurdle: hop it or lose all speed on a 1.6 m beam.
-    { x0: 2.8, x1: 6.0, z0: -101, z1: -101.6, bottom: 4.0, top: 4.6 },
-  ],
-  links: [
-    { from: 'start', to: 's1_a', move: 'sprint', line: 'safe' },
-    { from: 's1_a', to: 's1_b', move: 'sprint', line: 'safe' },
-    { from: 's1_b', to: 's1_c', move: 'sprint', line: 'safe' },
-    { from: 's1_c', to: 'plaza', move: 'sprint', line: 'safe' },
-    { from: 'start', to: 's1_beam', move: 'airjump', line: 'fast', note: '17 m rising gap: single jumps fall short' },
-    { from: 's1_beam', to: 'plaza', move: 'sprint', line: 'fast' },
-    { from: 'plaza', to: 'p1', move: 'sprint', line: 'safe' },
-    { from: 'p1', to: 'p2', move: 'sprint', line: 'safe' },
-    { from: 'p2', to: 'p3', move: 'sprint', line: 'safe' },
-    { from: 'p3', to: 'p4', move: 'sprint', line: 'safe' },
-    { from: 'p4', to: 'p5', move: 'sprint', line: 'safe' },
-    { from: 'p5', to: 'p6', move: 'sprint', line: 'safe' },
-    { from: 'p6', to: 'pump', move: 'sprint', line: 'safe' },
-    { from: 'plaza', to: 'rack', move: 'airjump', line: 'fast', note: '+2.5 m onto a 3.2 m wide rack' },
-    { from: 'rack', to: 'pump', move: 'sprint', line: 'fast' },
-    { from: 'ledge2', to: 'p5', move: 'sprint', line: 'recovery' },
-    { from: 'pump', to: 'g1', move: 'sprint', line: 'fast', note: 'girder climb: +2.25 m per hop, 3.8 m gaps, 8.2 m landings' },
-    { from: 'g1', to: 'g2', move: 'sprint', line: 'fast' },
-    { from: 'g2', to: 'g3', move: 'sprint', line: 'fast' },
-    { from: 'g3', to: 'crane', move: 'sprint', line: 'fast' },
-    { from: 'crane', to: 't1', move: 'sprint', line: 'safe' },
-    { from: 't1', to: 't2', move: 'sprint', line: 'safe' },
-    { from: 't2', to: 't3', move: 'sprint', line: 'safe' },
-    { from: 't3', to: 't4', move: 'sprint', line: 'safe' },
-    { from: 't4', to: 'run4', move: 'sprint', line: 'safe' },
-    { from: 'crane', to: 'spill', move: 'sprint', line: 'fast', note: '-10 m drop, carry full speed' },
-    { from: 'spill', to: 'run4', move: 'sprint', line: 'fast' },
-    { from: 'run4', to: 'fa', move: 'sprint', line: 'safe' },
-    { from: 'fa', to: 'fb', move: 'sprint', line: 'safe' },
-    { from: 'fb', to: 'e1', move: 'sprint', line: 'safe' },
-    { from: 'e1', to: 'e2', move: 'sprint', line: 'safe' },
-    { from: 'e2', to: 'e3', move: 'pad', line: 'safe', note: 'service lift (or double jump)' },
-    { from: 'e3', to: 'finish', move: 'sprint', line: 'safe' },
-    { from: 'fb', to: 'x1', move: 'airjump', line: 'fast' },
-    { from: 'x1', to: 'finish', move: 'airdash', line: 'fast', note: '24 m send: air jump + dash; slide + air jump falls short' },
-  ],
-  pads: [
-    // Safe lift tower in the chasm (slow: long hang, low push).
-    { id: 'lift_a', target: 'ledge3', x: -4.6, z: -148.6, top: 3, vy: 21, push: 6.5, dirX: 0, dirZ: -1, radius: 1.1 },
-    { id: 'lift_b', target: 'crane', x: -10.2, z: -182.6, top: 8, vy: 18, push: 8, dirX: 0.6, dirZ: -0.8, radius: 1.1 },
-    // Recovery lifts: return to the route, never ahead of it.
-    { id: 'rec1', target: 'plaza', x: 0, z: -50.5, top: -3.5, vy: 16, push: 9, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'rec2a', target: 'ledge2', x: -11.8, z: -97.5, top: -4, vy: 19, push: 5, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'rec2b', target: 'pump', x: 3, z: -123, top: -4, vy: 19, push: 6, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'rec3', target: 'ledge3', x: -7.5, z: -153.4, top: -4, vy: 24, push: 4, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'rec4a', target: 'run4', x: 4, z: -263.4, top: -4, vy: 15, push: 7, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'rec4b', target: 'fa', x: 0, z: -283.6, top: -5, vy: 16, push: 7, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'rec4c', target: 'fb', x: 0, z: -302.4, top: -5, vy: 16, push: 7, dirX: 0, dirZ: -1, radius: 1.2 },
-    { id: 'lift_e', target: 'e3', x: -14, z: -347.6, top: 2, vy: 17, push: 8, dirX: 0.3, dirZ: -0.954, radius: 1.1 },
-    { id: 'rec5', target: 'finish', x: 2, z: -363, top: -4, vy: 19, push: 9.5, dirX: 0, dirZ: -1, radius: 1.2 },
-  ],
-  signs: [
-    { x: -4.2, z: -12, y: 3.4, kind: 'safe-left' }, { x: 3.2, z: -12, y: 3.4, kind: 'risk-up' },
-    { x: -4.2, z: -72, y: 4.9, kind: 'safe-left' }, { x: 3.8, z: -72, y: 4.9, kind: 'risk-right' },
-    { x: -4.2, z: -146.5, y: 6.4, kind: 'safe-left' }, { x: 2.2, z: -146.5, y: 6.4, kind: 'risk-up' },
-    { x: -4.2, z: -205.5, y: 15.4, kind: 'safe-left' }, { x: 3.8, z: -205.5, y: 15.4, kind: 'risk-right' },
-    { x: -4.2, z: -316, y: 3.4, kind: 'safe-left' }, { x: 3.6, z: -316, y: 3.4, kind: 'risk-right' },
-  ],
-  checkpoints: [
-    { z: -70, deck: 'plaza', halfWidth: 6.6, respawnZ: -62 },
-    { z: -146, deck: 'pump', halfWidth: 6.6, respawnZ: -134 },
-    { z: -204, deck: 'crane', halfWidth: 6.6, respawnZ: -194 },
-    { z: -315, deck: 'fb', halfWidth: 6.6, respawnZ: -309 },
-  ],
-  finish: { z: -389, deck: 'finish', halfWidth: 7.6 },
-  start: { x: 0, z: 5, deck: 'start', yaw: 0 },
-  sections: [
-    { name: 'LAUNCH GANTRY', setPiece: 'gantry portals + launch collar', hint: 'SAFE: hop left · FAST: air-jump (Space twice) onto the orange beam', zStart: 10, zEnd: -74 },
-    { name: 'COOLANT PYLONS', setPiece: 'pylon field + pipe rack', hint: 'SAFE: hop the pylons · FAST: double-jump onto the orange pipe rack, hop the hurdle', zStart: -74, zEnd: -150 },
-    { name: 'REACTOR CHASM', setPiece: 'crane gantry over the reactor well', hint: 'SAFE: ride the cyan lift pads · FAST: sprint-jump up the three orange girders', zStart: -150, zEnd: -208 },
-    { name: 'CASCADE SPILLWAY', setPiece: 'dam wall + spillway terraces', hint: 'SAFE: terraces down · FAST: sprint off and drop onto the orange spillway', zStart: -208, zEnd: -318 },
-    { name: 'EXHAUST RUN', setPiece: 'exhaust stacks + finish arch', hint: 'SAFE: stairs + lift · FAST: air jump, then DASH (C) late across the big gap', zStart: -318, zEnd: -398 },
-  ],
-  bounds: { minX: -18, maxX: 11, minZ: -402, maxZ: 10 },
-  voidY: -18,
-  heavyGravityBelowY: -7.5,
-};
+// Lanes and sizes. Blue on the left, orange on the right, hubs span both.
+const BLUE_X: [number, number] = [-9, -3];
+const ORANGE_X: [number, number] = [2, 10]; // 8 m: at 25+ m/s a slide steers slowly, so chutes are wide
+const HUB_HALF = 10, HUB_LENGTH = 30, GATE_IN = 10, RESPAWN_IN = 14, LIP = 6;
+const BLUE_GAP = 4.5;
+
+type BlueStep = { kind: 'gap'; drop: number } | { kind: 'drop'; drop: number } | { kind: 'ramp'; grade: number };
+interface SendSpec { drop: number; length: number; gap: number; dh: number }
+
+function buildLayout(): GauntletLayout {
+  const decks: CourseDeck[] = [], ramps: CourseRamp[] = [], links: CourseLink[] = [], signs: CourseSign[] = [];
+  const checkpoints: GauntletLayout['checkpoints'] = [];
+  const sectionStarts: number[] = [];
+  const add = (d: CourseDeck) => { decks.push(d); return d; };
+  const hub = (id: string, section: number, near: number, top: number, length = HUB_LENGTH) =>
+    add(deck(id, section, 'main', -HUB_HALF, HUB_HALF, near, near - length, top));
+
+  /** Orange: chute from `from`'s far edge, a lip, then a send across `gap` to a deck `dh` below/above the lip. */
+  const orange = (prefix: string, section: number, from: CourseDeck, spec: SendSpec, chainFrom?: number) => {
+    const zA = minZ(from), yA = from.top, zB = zA - spec.length, yB = yA - spec.drop;
+    const chuteId = prefix + '_chute';
+    ramps.push({ id: chuteId, section, kind: 'risk', x0: ORANGE_X[0], x1: ORANGE_X[1], zA, yA, zB, yB });
+    const lip = add(deck(prefix + '_lip', section, 'risk', ORANGE_X[0], ORANGE_X[1], zB, zB - LIP, yB));
+    links.push({ from: from.id, to: lip.id, move: 'ramp', line: 'fast', via: chuteId });
+    signs.push({ x: 6, z: zA + 2.5, y: yA + 3.4, kind: 'risk-slide' });
+    signs.push({ x: 6, z: zB + 0.5, y: yB + 3.6, kind: 'risk-send' });
+    return { lip, chuteId, landNear: minZ(lip) - spec.gap, landTop: yB + spec.dh, chainFrom };
+  };
+  const send = (o: ReturnType<typeof orange>, to: CourseDeck, note: string) => {
+    links.push({ from: o.lip.id, to: to.id, move: 'send', line: 'fast', runup: [o.chuteId, o.lip.id], chainFrom: o.chainFrom, note });
+    return links.length - 1;
+  };
+
+  /** Blue: platforms from `from`'s far edge to `to`'s near edge; platform lengths share what the steps leave. */
+  const blue = (prefix: string, section: number, from: CourseDeck, to: CourseDeck, steps: BlueStep[]) => {
+    const z0 = minZ(from), L = z0 - maxZ(to), D = from.top - to.top;
+    const fixed = steps.reduce((sum, s) => sum + (s.kind === 'ramp' ? 0 : s.drop), 0);
+    const rampStep = steps.find(s => s.kind === 'ramp') as { kind: 'ramp'; grade: number } | undefined;
+    const rampDrop = D - fixed, rampLength = rampStep ? rampDrop / rampStep.grade : 0;
+    if (!rampStep && Math.abs(rampDrop) > 1e-6) throw new Error(`Gauntlet blue ${prefix}: drops do not add up`);
+    const conn = steps.reduce((sum, s) => sum + (s.kind === 'gap' ? BLUE_GAP : s.kind === 'ramp' ? rampLength : 0), 0);
+    const platform = (L - conn) / (steps.length - 1);
+    if (!(platform > 6)) throw new Error(`Gauntlet blue ${prefix}: platforms ${platform.toFixed(1)} m`);
+    let z = z0, y = from.top, prev = from.id;
+    steps.forEach((step, i) => {
+      const last = i === steps.length - 1;
+      let move: Move = 'sprint', via: string | undefined;
+      if (step.kind === 'gap') { z -= BLUE_GAP; y -= step.drop; }
+      else if (step.kind === 'drop') { y -= step.drop; move = 'drop'; }
+      else {
+        via = `${prefix}_ramp`;
+        ramps.push({ id: via, section, kind: 'safe', x0: BLUE_X[0], x1: BLUE_X[1], zA: z, yA: y, zB: z - rampLength, yB: y - rampDrop });
+        z -= rampLength; y -= rampDrop; move = 'ramp';
+      }
+      const id = last ? to.id : `${prefix}${i + 1}`;
+      if (!last) add(deck(id, section, 'safe', BLUE_X[0], BLUE_X[1], z, z - platform, y));
+      links.push({ from: prev, to: id, move, line: 'safe', via });
+      prev = id;
+      if (!last) z -= platform;
+    });
+  };
+  const gate = (hubDeck: CourseDeck) => checkpoints.push({ z: maxZ(hubDeck) - GATE_IN, deck: hubDeck.id, halfWidth: HUB_HALF + 0.6, respawnZ: maxZ(hubDeck) - RESPAWN_IN });
+  const forkSigns = (from: CourseDeck) => signs.push({ x: -6, z: minZ(from) + 2.5, y: from.top + 3.4, kind: 'safe-left' });
+
+  // 01 LAUNCH: the first chute and send.
+  sectionStarts.push(10);
+  const start = hub('start', 0, 8, 71, 38);
+  forkSigns(start);
+  const o1 = orange('o1', 0, start, { drop: 8, length: 24, gap: 51, dh: -2 });
+  const hub1 = hub('hub1', 1, o1.landNear, o1.landTop);
+  send(o1, hub1, 'first send: chute speed + jump, jump, dash');
+  blue('b1_', 0, start, hub1, [{ kind: 'gap', drop: 1.6 }, { kind: 'ramp', grade: 0.22 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }]);
+  gate(hub1);
+
+  // 02 KICKER CHAIN: two sends; the second needs the speed of a perfect landing on the kicker deck.
+  sectionStarts.push(maxZ(hub1));
+  forkSigns(hub1);
+  const o2a = orange('o2a', 1, hub1, { drop: 7, length: 22, gap: 50, dh: -2 });
+  const kicker = add(deck('kicker', 1, 'risk', ORANGE_X[0], ORANGE_X[1], o2a.landNear, o2a.landNear - 24, o2a.landTop));
+  const firstSend = send(o2a, kicker, 'land it perfect (Ctrl as you touch down) and keep sliding');
+  const o2b = orange('o2b', 1, kicker, { drop: 6, length: 18, gap: 61, dh: -2 }, firstSend);
+  const hub2 = hub('hub2', 2, o2b.landNear, o2b.landTop);
+  send(o2b, hub2, 'chain send: needs the kicker landing speed');
+  // Blue platform 5 sits level with the kicker so an orange runner can bail out sideways.
+  blue('b2_', 1, hub1, hub2, [
+    { kind: 'gap', drop: 1.8 }, { kind: 'gap', drop: 1.8 }, { kind: 'gap', drop: 1.8 }, { kind: 'gap', drop: 1.8 }, { kind: 'gap', drop: 1.8 },
+    { kind: 'gap', drop: 1.4 }, { kind: 'ramp', grade: 0.22 }, { kind: 'gap', drop: 1.4 }, { kind: 'gap', drop: 1.4 },
+  ]);
+  // Bail-out: a sideways hop from the kicker down to the blue line beside it.
+  {
+    const mid = (kicker.z0 + kicker.z1) / 2;
+    const beside = decks.find(d => d.kind === 'safe' && d.section === 1 && mid <= maxZ(d) && mid >= minZ(d));
+    if (beside) links.push({ from: 'kicker', to: beside.id, move: 'walk', line: 'recovery', note: 'bail out to the blue line' });
+  }
+  gate(hub2);
+
+  // 03 CASCADE DROP: the longest chute and the biggest send; blue steps down the cascade.
+  sectionStarts.push(maxZ(hub2));
+  forkSigns(hub2);
+  const o3 = orange('o3', 2, hub2, { drop: 14, length: 38, gap: 62, dh: -8 });
+  const hub3 = hub('hub3', 3, o3.landNear, o3.landTop);
+  send(o3, hub3, 'the big send');
+  blue('b3_', 2, hub2, hub3, [{ kind: 'drop', drop: 4 }, { kind: 'drop', drop: 4 }, { kind: 'ramp', grade: 0.25 }, { kind: 'drop', drop: 4 }]);
+  gate(hub3);
+
+  // 04 UPSEND: chute down, then send UP onto a higher hub.
+  sectionStarts.push(maxZ(hub3));
+  forkSigns(hub3);
+  const o4 = orange('o4', 3, hub3, { drop: 10, length: 30, gap: 44, dh: 2 });
+  const hub4 = hub('hub4', 4, o4.landNear, o4.landTop);
+  send(o4, hub4, 'send up: launch high and dash late');
+  blue('b4_', 3, hub3, hub4, [{ kind: 'gap', drop: 1.4 }, { kind: 'ramp', grade: 0.2 }, { kind: 'gap', drop: 1.4 }, { kind: 'gap', drop: 1.4 }]);
+  gate(hub4);
+
+  // 05 FINAL SEND: one more chute and send onto the finish deck.
+  sectionStarts.push(maxZ(hub4));
+  forkSigns(hub4);
+  const o5 = orange('o5', 4, hub4, { drop: 10, length: 30, gap: 55, dh: -4 });
+  const finish = hub('finish', 4, o5.landNear, o5.landTop, 36);
+  send(o5, finish, 'final send');
+  blue('b5_', 4, hub4, finish, [{ kind: 'drop', drop: 3.5 }, { kind: 'ramp', grade: 0.22 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }]);
+
+  // Sections: z ranges, and a void height 10 m under the lowest surface each section can drop you onto.
+  const names = [
+    ['LAUNCH', 'launch gantry', 'SAFE: hop the left stairs · FAST: CTRL slide the orange chute, then JUMP · JUMP · DASH'],
+    ['KICKER CHAIN', 'kicker deck', 'FAST: send to the kicker, land PERFECT (Ctrl as you touch down), slide on and send again'],
+    ['CASCADE DROP', 'reactor well', 'SAFE: drop down the cascade · FAST: the longest chute, the biggest send'],
+    ['UPSEND', 'exhaust stacks', 'FAST: slide, then send UP: second jump high, dash late'],
+    ['FINAL SEND', 'finish arch', 'SAFE: step down to the finish · FAST: one last chute and send'],
+  ];
+  const finishZ = maxZ(finish) - 22, endZ = minZ(finish) - 6;
+  const sections: CourseSection[] = names.map(([name, setPiece, hint], i) => {
+    const zStart = sectionStarts[i], zEnd = i + 1 < sectionStarts.length ? sectionStarts[i + 1] : endZ;
+    const tops: number[] = [];
+    for (const d of decks) if (maxZ(d) > zEnd - HUB_LENGTH && minZ(d) < zStart) tops.push(d.top);
+    for (const r of ramps) if (Math.max(r.zA, r.zB) > zEnd && Math.min(r.zA, r.zB) < zStart) tops.push(Math.min(r.yA, r.yB));
+    return { name, setPiece, hint, zStart, zEnd, voidY: Math.min(...tops) - 10 };
+  });
+
+  return {
+    id: 'gauntlet-v5-momentum',
+    decks, ramps, obstacles: [], links, pads: [], signs, checkpoints,
+    finish: { z: finishZ, deck: 'finish', halfWidth: HUB_HALF + 0.6 },
+    start: { x: 0, z: 5, deck: 'start', yaw: 0 },
+    sections,
+    bounds: { minX: -18, maxX: 14, minZ: endZ, maxZ: 10 },
+    heavyGravityBelowY: -1e6,
+  };
+}
+
+/** Route: travel is toward -Z, downhill. Built once, read by the runtime and the checker. */
+export const GAUNTLET_LAYOUT: GauntletLayout = buildLayout();
+
+/** Course height at z (main decks, interpolated): dust and the skyline follow the descent. */
+export function courseHeightAt(layout: GauntletLayout, z: number): number {
+  const mains = layout.decks.filter(d => d.kind === 'main').sort((a, b) => maxZ(b) - maxZ(a));
+  if (z >= maxZ(mains[0])) return mains[0].top;
+  for (let i = 0; i < mains.length - 1; i++) {
+    const a = mains[i], b = mains[i + 1];
+    if (z >= minZ(a)) return a.top;
+    if (z >= maxZ(b)) return a.top + (b.top - a.top) * (minZ(a) - z) / (minZ(a) - maxZ(b));
+  }
+  return mains[mains.length - 1].top;
+}
 
 // ---------------------------------------------------------------------------
 // Runtime course
@@ -221,6 +256,8 @@ export interface GauntletCourse {
   layout: GauntletLayout;
   root: THREE.Group;
   colliders: CourseCollider[];
+  /** Sloped surfaces for the controller (chutes and blue walk ramps). */
+  ramps: RampSurface[];
   checkpoints: CourseCheckpoint[];
   finish: { position: THREE.Vector3; halfWidth: number; minHeight: number; maxHeight: number };
   pads: CoursePad[];
@@ -236,13 +273,10 @@ export interface GauntletCourse {
 // Shared, never-disposed resources: rebuilding the course reuses GPU programs.
 const COLOR = { navy: 0x0b121b, graphite: 0x1a2430, steel: 0x2b3a48, deck: 0x1d2935, cyan: 0x3fd0f2, orange: 0xe17430 };
 const MAT = {
-  deck: new THREE.MeshStandardMaterial({ color: COLOR.deck, roughness: 0.7, metalness: 0.45, envMapIntensity: 0.35 }),
   deckSide: new THREE.MeshStandardMaterial({ color: 0x111a24, roughness: 0.6, metalness: 0.6, envMapIntensity: 0.9 }),
-  recovery: new THREE.MeshStandardMaterial({ color: 0x151e28, roughness: 0.85, metalness: 0.35, envMapIntensity: 0.25 }),
   steel: new THREE.MeshStandardMaterial({ color: COLOR.steel, roughness: 0.4, metalness: 0.85, envMapIntensity: 1.3 }),
   structure: new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.55, metalness: 0.7, envMapIntensity: 1.0 }),
   distant: makeTowerMaterial(),
-  seam: new THREE.MeshBasicMaterial({ color: 0x0a1118 }),
   cyan: new THREE.MeshBasicMaterial({ color: COLOR.cyan }),
   cyanDim: new THREE.MeshBasicMaterial({ color: 0x1b6c84 }),
   orange: new THREE.MeshBasicMaterial({ color: COLOR.orange }),
@@ -259,12 +293,9 @@ addDepthShade(MAT.deckSide, 'fs-depth-side');
 const GEO = {
   box: new THREE.BoxGeometry(1, 1, 1),
   cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
-  ring: new THREE.TorusGeometry(1, 0.06, 6, 28),
   disc: new THREE.CylinderGeometry(1, 1, 0.06, 20),
-  collar: new THREE.TorusGeometry(8.6, 0.55, 8, 40),
-  collarLine: new THREE.TorusGeometry(8.0, 0.07, 6, 48),
-  well: new THREE.TorusGeometry(11, 0.45, 8, 48),
-  wellInner: new THREE.TorusGeometry(7, 0.18, 6, 40),
+  well: new THREE.TorusGeometry(14, 0.55, 8, 56),
+  wellInner: new THREE.TorusGeometry(9, 0.2, 6, 48),
 };
 const GATE_ACTIVE = new THREE.Color(COLOR.cyan), GATE_IDLE = new THREE.Color(0x1b5566), GATE_DONE = new THREE.Color(0x24333f);
 const FINISH_COLOR = new THREE.Color(COLOR.cyan);
@@ -314,9 +345,14 @@ const cx = (d: DeckRect) => (d.x0 + d.x1) / 2, cz = (d: DeckRect) => (d.z0 + d.z
 const w = (d: DeckRect) => Math.abs(d.x1 - d.x0), l = (d: DeckRect) => Math.abs(d.z1 - d.z0);
 const inside = (d: DeckRect, x: number, z: number) => x >= Math.min(d.x0, d.x1) && x <= Math.max(d.x0, d.x1) && z >= Math.min(d.z0, d.z1) && z <= Math.max(d.z0, d.z1);
 
+/** Controller surface for a ramp (main.ts sticks to it and slides faster downhill). */
+export function rampSurface(r: CourseRamp): RampSurface {
+  return { minX: Math.min(r.x0, r.x1), maxX: Math.max(r.x0, r.x1), minZ: Math.min(r.zA, r.zB), maxZ: Math.max(r.zA, r.zB), zA: r.zA, yA: r.yA, zB: r.zB, yB: r.yB };
+}
+
 export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): GauntletCourse {
   const root = new THREE.Group();
-  root.name = 'FLOWSTATE_GAUNTLET_V3';
+  root.name = 'FLOWSTATE_GAUNTLET_V5';
   const colliders: CourseCollider[] = [];
   const meshes: THREE.InstancedMesh[] = [];
   const singles: THREE.Mesh[] = [];
@@ -325,7 +361,7 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
     colliders.push({ bounds: new THREE.Box3(new THREE.Vector3(Math.min(x0, x1), y0, Math.min(z0, z1)), new THREE.Vector3(Math.max(x0, x1), y1, Math.max(z0, z1))), kind });
   };
 
-  // --- Decks: collider, slab, edge strips, panel seams, supports -----------------
+  // --- Decks: collider, slab, edge strips, supports -------------------------------
   for (const d of layout.decks) {
     const x = cx(d), z = cz(d), sx = w(d), sz = l(d), bottom = d.top - d.thickness;
     addCollider(d.x0, d.x1, bottom, d.top, d.z0, d.z1, 'platform');
@@ -333,59 +369,69 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
     boxes.add(topMat, x, d.top - d.thickness / 2, z, sx, d.thickness, sz);
     boxes.add(MAT.deckSide, x, bottom - 0.12, z, sx - 0.3, 0.24, sz - 0.3); // underside lip: reads as a thick slab
     const edge = d.kind === 'risk' ? MAT.orange : d.kind === 'recovery' ? MAT.recoveryEdge : MAT.cyan;
-    const e = d.kind === 'recovery' ? 0.09 : 0.14, ey = d.top + 0.012;
+    const e = 0.14, ey = d.top + 0.012;
     boxes.add(edge, Math.min(d.x0, d.x1) + e / 2, ey, z, e, 0.03, sz);
     boxes.add(edge, Math.max(d.x0, d.x1) - e / 2, ey, z, e, 0.03, sz);
     boxes.add(edge, x, ey, Math.max(d.z0, d.z1) - e / 2, sx, 0.03, e);
     boxes.add(edge, x, ey, Math.min(d.z0, d.z1) + e / 2, sx, 0.03, e);
-    // Glowing under-edge strip: decks read as lit platforms from below and at distance.
-    if (d.kind !== 'recovery') {
-      const glow = d.kind === 'risk' ? MAT.orangeDim : MAT.cyanDim;
-      boxes.add(glow, x, bottom - 0.02, Math.max(d.z0, d.z1) + 0.01, sx, 0.08, 0.04);
-      boxes.add(glow, Math.min(d.x0, d.x1) - 0.01, bottom - 0.02, z, 0.04, 0.08, sz);
-      boxes.add(glow, Math.max(d.x0, d.x1) + 0.01, bottom - 0.02, z, 0.04, 0.08, sz);
-    }
-    // Supports: pylons are solid columns; slabs stand on columns; beams hang from cables.
+    const glow = d.kind === 'risk' ? MAT.orangeDim : MAT.cyanDim;
+    boxes.add(glow, x, bottom - 0.02, Math.max(d.z0, d.z1) + 0.01, sx, 0.08, 0.04);
+    boxes.add(glow, Math.min(d.x0, d.x1) - 0.01, bottom - 0.02, z, 0.04, 0.08, sz);
+    boxes.add(glow, Math.max(d.x0, d.x1) + 0.01, bottom - 0.02, z, 0.04, 0.08, sz);
+    // Columns down to the deck below, or 28 m into the haze.
     const below = layout.decks.filter(o => o !== d && o.top < bottom - 0.5);
     const footing = (px: number, pz: number) => {
-      let best = -32;
+      let best = -Infinity;
       for (const o of below) if (inside(o, px, pz) && o.top > best) best = o.top;
       return best;
     };
-    if (d.style === 'pylon') {
-      const foot = footing(x, z), height = bottom - foot, core = Math.min(sx, sz) * 0.62;
-      boxes.add(MAT.structure, x, foot + height / 2, z, core, height, core);
-      boxes.add(MAT.cyanDim, x, bottom - 0.5, z, core + 0.08, 0.14, core + 0.08);
-      if (foot > -32) addCollider(x - core / 2, x + core / 2, foot, bottom, z - core / 2, z + core / 2, 'obstacle');
-    } else {
-      if (d.style === 'beam') for (let zz = Math.max(d.z0, d.z1) - 2; zz > Math.min(d.z0, d.z1); zz -= 7) boxes.add(MAT.structure, x, bottom - 0.25, zz, sx + 0.8, 0.3, 0.4);
-      const xs = sx > 4 ? [Math.min(d.x0, d.x1) + 0.9, Math.max(d.x0, d.x1) - 0.9] : [x];
-      const nz = Math.max(2, Math.ceil(sz / 11) + 1);
-      for (let i = 0; i < nz; i++) {
-        const pz = Math.max(d.z0, d.z1) - 0.9 - i * ((sz - 1.8) / (nz - 1));
-        for (const px of xs) {
-          const foot = footing(px, pz), height = bottom - 0.24 - foot;
-          if (height < 0.5) continue;
-          boxes.add(MAT.structure, px, foot + height / 2, pz, 0.55, height, 0.55);
-          if (foot > -32) addCollider(px - 0.275, px + 0.275, foot, bottom - 0.24, pz - 0.275, pz + 0.275, 'obstacle');
-        }
+    const xs = sx > 8 ? [Math.min(d.x0, d.x1) + 1.2, Math.max(d.x0, d.x1) - 1.2] : [x];
+    const nz = Math.max(2, Math.ceil(sz / 12) + 1);
+    for (let i = 0; i < nz; i++) {
+      const pz = Math.max(d.z0, d.z1) - 0.9 - i * ((sz - 1.8) / (nz - 1));
+      for (const px of xs) {
+        const found = footing(px, pz), foot = found > -Infinity ? found : bottom - 28, height = bottom - 0.24 - foot;
+        if (height < 0.5) continue;
+        boxes.add(MAT.structure, px, foot + height / 2, pz, 0.6, height, 0.6);
+        if (found > -Infinity) addCollider(px - 0.3, px + 0.3, foot, bottom - 0.24, pz - 0.3, pz + 0.3, 'obstacle');
       }
     }
   }
-  for (const o of layout.obstacles) {
-    addCollider(o.x0, o.x1, o.bottom, o.top, o.z0, o.z1, 'obstacle');
-    boxes.add(MAT.steel, (o.x0 + o.x1) / 2, (o.bottom + o.top) / 2, (o.z0 + o.z1) / 2, Math.abs(o.x1 - o.x0), o.top - o.bottom, Math.abs(o.z1 - o.z0));
-    boxes.add(MAT.orange, (o.x0 + o.x1) / 2, o.top + 0.02, (o.z0 + o.z1) / 2, Math.abs(o.x1 - o.x0), 0.05, Math.abs(o.z1 - o.z0) + 0.04);
+
+  // --- Ramps: sloped slab, edge strips, downhill chevrons, trusses (no box collider) --
+  for (const r of layout.ramps) {
+    const run = r.zA - r.zB, drop = r.yA - r.yB, len = Math.hypot(run, drop), angle = Math.atan2(drop, run);
+    const x = (r.x0 + r.x1) / 2, width = Math.abs(r.x1 - r.x0), t = 0.6;
+    // Rotation -angle about x lifts the +z end: the zA (upper) end.
+    const nY = Math.cos(angle), nZ = -Math.sin(angle);
+    const my = (r.yA + r.yB) / 2, mz = (r.zA + r.zB) / 2;
+    const topMat = r.kind === 'risk' ? DECK_MATERIAL.risk : DECK_MATERIAL.route;
+    boxes.add(topMat, x, my - nY * t / 2, mz - nZ * t / 2, width, t, len, -angle);
+    const edge = r.kind === 'risk' ? MAT.orange : MAT.cyan;
+    for (const ex of [Math.min(r.x0, r.x1) + 0.07, Math.max(r.x0, r.x1) - 0.07]) boxes.add(edge, ex, my + nY * 0.012, mz + nZ * 0.012, 0.14, 0.03, len, -angle);
+    if (r.kind === 'risk') {
+      // Downhill chevrons every 4 m: "this is a chute, slide it".
+      for (let s = 2; s < run - 1; s += 4) {
+        const zz = r.zA - s, yy = r.yA - drop * s / run + 0.02;
+        for (const side of [-1, 1]) boxes.add(MAT.orange, x + side * 0.55, yy, zz, 0.16, 0.025, 1.4, -angle, side * 0.7, 0);
+      }
+    }
+    for (let s = 3; s < run; s += 9) {
+      const zz = r.zA - s, yy = r.yA - drop * s / run - t;
+      for (const px of [Math.min(r.x0, r.x1) + 0.8, Math.max(r.x0, r.x1) - 0.8]) boxes.add(MAT.structure, px, yy - 14, zz, 0.5, 28, 0.5);
+    }
   }
 
-  // --- Route chevrons, generated from the links: they point at the next deck -----
+  // --- Route chevrons on gap links: they point at the next deck ---------------------
   for (const link of layout.links) {
+    if (link.move === 'ramp') continue;
     const a = deckById(layout, link.from), b = deckById(layout, link.to);
     const dx = cx(b) - cx(a), dz = cz(b) - cz(a), len = Math.hypot(dx, dz) || 1;
     const ux = dx / len, uz = dz / len;
-    // Walk from A's centre toward B until just inside A's edge.
     let px = cx(a), pz = cz(a);
-    for (let i = 0; i < 80 && inside(a, px + ux * 1.6, pz + uz * 1.6); i++) { px += ux * 0.5; pz += uz * 0.5; }
+    if (link.line !== 'recovery') px = link.line === 'fast' ? (ORANGE_X[0] + ORANGE_X[1]) / 2 : (BLUE_X[0] + BLUE_X[1]) / 2;
+    if (!inside(a, px, pz)) { px = cx(a); }
+    for (let i = 0; i < 200 && inside(a, px + ux * 1.6, pz + uz * 1.6); i++) { px += ux * 0.5; pz += uz * 0.5; }
     const yawToB = Math.atan2(ux, uz), mat = link.line === 'fast' ? MAT.orange : link.line === 'recovery' ? MAT.cyanDim : MAT.cyan;
     for (const side of [-1, 1]) {
       const ox = Math.cos(yawToB) * side * 0.28, oz = -Math.sin(yawToB) * side * 0.28;
@@ -393,13 +439,11 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
     }
   }
 
-  // --- Launch pads ---------------------------------------------------------------
+  // --- Launch pads (none on this course; kept for layouts that use them) ----------
   for (const pad of layout.pads) {
     const disc = new THREE.Mesh(GEO.disc, MAT.pad);
     disc.position.set(pad.x, pad.top + 0.035, pad.z); disc.scale.set(pad.radius, 1, pad.radius);
     root.add(disc); singles.push(disc);
-    boxes.add(MAT.cyan, pad.x + pad.dirX * pad.radius * 0.55, pad.top + 0.05, pad.z + pad.dirZ * pad.radius * 0.55, 0.5, 0.02, 0.12, 0, Math.atan2(pad.dirX, pad.dirZ), 0);
-    cyls.add(MAT.cyanDim, pad.x, pad.top + 0.06, pad.z, pad.radius * 2.15, 0.05, pad.radius * 2.15);
   }
 
   // --- Gates ---------------------------------------------------------------------
@@ -418,12 +462,13 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
       gateMesh.setMatrixAt(gateIndex, dummy.matrix); gateMesh.setColorAt(gateIndex, color); gateIndex++;
     }
   };
+  // Gates count while crossing up to 24 m above the deck: a send can come in high.
   const checkpoints: CourseCheckpoint[] = layout.checkpoints.map((c, i) => {
     const d = deckById(layout, c.deck);
     putGate(c.z, d.top, c.halfWidth, 6.2, i === 0 ? GATE_ACTIVE : GATE_IDLE);
     return {
       id: i + 1, position: new THREE.Vector3(0, d.top + 1.7, c.z), halfWidth: c.halfWidth,
-      minHeight: d.top + 0.6, maxHeight: d.top + 11,
+      minHeight: d.top + 0.6, maxHeight: d.top + 24,
       respawn: new THREE.Vector3(0, d.top + 1.72, c.respawnZ), respawnYaw: 0,
     };
   });
@@ -433,7 +478,6 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
   if (gateMesh.instanceColor) gateMesh.instanceColor.needsUpdate = true;
   root.add(gateMesh);
   meshes.push(gateMesh);
-  // Light beams: a tall column on every gate (next gate brightest) and a short lift column on every pad.
   const beamCount = layout.checkpoints.length + 1 + layout.pads.length;
   const beams = new THREE.InstancedMesh(BEAM_GEOMETRY, BEAM_MATERIAL, beamCount);
   layout.checkpoints.forEach((c, i) => {
@@ -441,7 +485,7 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
     dummy.position.set(0, d.top, c.z); dummy.scale.set(c.halfWidth * 1.7, 60, 0.6); dummy.updateMatrix();
     beams.setMatrixAt(i, dummy.matrix); beams.setColorAt(i, i === 0 ? BEAM_NEXT : BEAM_IDLE);
   });
-  dummy.position.set(0, deckById(layout, layout.finish.deck).top, layout.finish.z); dummy.scale.set(layout.finish.halfWidth * 1.7, 70, 0.6); dummy.updateMatrix();
+  dummy.position.set(0, finishDeck.top, layout.finish.z); dummy.scale.set(layout.finish.halfWidth * 1.7, 70, 0.6); dummy.updateMatrix();
   beams.setMatrixAt(layout.checkpoints.length, dummy.matrix); beams.setColorAt(layout.checkpoints.length, BEAM_IDLE);
   layout.pads.forEach((pad, i) => {
     dummy.position.set(pad.x, pad.top, pad.z); dummy.scale.set(pad.radius * 1.6, 2.6, pad.radius * 1.6); dummy.updateMatrix();
@@ -452,18 +496,17 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
   beams.frustumCulled = false;
   root.add(beams);
   meshes.push(beams);
-  // Route signs at every fork, hung overhead on a cross-beam (no colliders).
+  // Route signs at every fork and chute, hung overhead on a cross-beam (no colliders).
   for (const sign of layout.signs) {
     const board = makeSign(sign.kind);
     if (board) { board.position.set(sign.x, sign.y, sign.z); root.add(board); singles.push(board); }
     boxes.add(MAT.structure, sign.x, sign.y + 0.42, sign.z - 0.05, 4.3, 0.12, 0.12);
     for (const side of [-1, 1]) cyls.add(MAT.steel, sign.x + side * 1.9, sign.y + 3, sign.z - 0.05, 0.05, 5, 0.05);
   }
-  root.add(getDust());
+  root.add(getDust(z => courseHeightAt(layout, z), layout.bounds.minZ));
   const sky = getSky();
   root.add(sky);
-  // Finish arch: checker band of cyan/navy across the header, orange-free so it reads as route.
-  for (let i = -6; i <= 6; i++) boxes.add(i % 2 ? MAT.cyan : MAT.structure, i * 1.1, finishDeck.top + 7.8, layout.finish.z, 1.1, 0.5, 0.36);
+  for (let i = -8; i <= 8; i++) boxes.add(i % 2 ? MAT.cyan : MAT.structure, i * 1.25, finishDeck.top + 7.8, layout.finish.z, 1.25, 0.5, 0.36);
 
   buildSetPieces(layout, boxes, cyls, root, singles);
 
@@ -484,7 +527,8 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
 
   return {
     layout, root, colliders, checkpoints,
-    finish: { position: new THREE.Vector3(0, finishDeck.top + 1.7, layout.finish.z), halfWidth: layout.finish.halfWidth, minHeight: finishDeck.top + 0.6, maxHeight: finishDeck.top + 12 },
+    ramps: layout.ramps.map(rampSurface),
+    finish: { position: new THREE.Vector3(0, finishDeck.top + 1.7, layout.finish.z), halfWidth: layout.finish.halfWidth, minHeight: finishDeck.top + 0.6, maxHeight: finishDeck.top + 24 },
     pads: layout.pads,
     sky,
     start: new THREE.Vector3(layout.start.x, startDeck.top + 1.72, layout.start.z),
@@ -502,72 +546,53 @@ export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): G
 /** Architectural set pieces and distant context. Decorative: no colliders. */
 function buildSetPieces(layout: GauntletLayout, boxes: Batch, cyls: Batch, root: THREE.Group, singles: THREE.Mesh[]): void {
   const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const portal = (z: number, halfSpan: number, top: number, accent: THREE.Material) => {
+  const height = (z: number) => courseHeightAt(layout, z);
+  // Portal over every hub's far end: the fork you choose at.
+  const portal = (z: number, top: number, accent: THREE.Material) => {
+    const span = 13;
     for (const side of [-1, 1]) {
-      boxes.add(MAT.structure, side * halfSpan, (top - 32) / 2, z, 1.3, top + 32, 1.3);
-      boxes.strut(MAT.steel, v(side * halfSpan, top - 7, z), v(side * (halfSpan - 4), top - 0.6, z), 0.35);
+      boxes.add(MAT.structure, side * span, top - 10, z, 1.3, 30, 1.3);
+      boxes.strut(MAT.steel, v(side * span, top + 2, z), v(side * (span - 4), top + 7.4, z), 0.35);
     }
-    boxes.add(MAT.structure, 0, top, z, halfSpan * 2 + 1.3, 1.2, 1.5);
-    boxes.add(accent, 0, top - 0.66, z, halfSpan * 2 - 2, 0.08, 0.3);
+    boxes.add(MAT.structure, 0, top + 8, z, span * 2 + 1.3, 1.2, 1.5);
+    boxes.add(accent, 0, top + 7.34, z, span * 2 - 2, 0.08, 0.3);
   };
-
-  // 01 LAUNCH GANTRY: three portals over the runway and a giant launch collar at the plaza.
-  portal(-1, 9, 12, MAT.cyan);
-  portal(-13, 9, 12, MAT.cyanDim);
-  portal(-44, 17, 14, MAT.orangeDim);
-  const collar = new THREE.Mesh(GEO.collar, MAT.steel);
-  collar.position.set(0, 1.5, -66); root.add(collar); singles.push(collar);
-  const collarLine = new THREE.Mesh(GEO.collarLine, MAT.cyan);
-  collarLine.position.set(0, 1.5, -66); root.add(collarLine); singles.push(collarLine);
-
-  // 02 COOLANT PYLONS: pipe-rack portal frames and long coolant mains beside the rack.
-  for (let z = -86; z >= -117; z -= 7.75) {
-    for (const x of [2.95, 5.85]) boxes.add(MAT.structure, x, (8.4 - 32) / 2, z, 0.3, 8.4 + 32, 0.3);
-    boxes.add(MAT.structure, 4.4, 8.4, z, 3.4, 0.3, 0.3);
+  for (const d of layout.decks) if (d.kind === 'main' && d.id !== 'finish') portal(minZ(d) + 1, d.top, MAT.cyanDim);
+  // Chutes: an orange-banded truss frame over the top of every risk chute.
+  for (const r of layout.ramps) if (r.kind === 'risk') {
+    for (const side of [-1, 1]) boxes.add(MAT.structure, 6 + side * 3.6, r.yA + 1.5, r.zA - 1, 0.35, 7, 0.35);
+    boxes.add(MAT.orangeDim, 6, r.yA + 5, r.zA - 1, 7.6, 0.3, 0.4);
   }
-  for (const [x, y, r] of [[8.0, 3.2, 0.7], [9.6, 4.6, 0.55], [8.6, 6.3, 0.45]] as const) {
-    cyls.add(MAT.steel, x, y, -102, r * 2, 48, r * 2, Math.PI / 2, 0, 0);
-    for (let z = -82; z >= -122; z -= 8) cyls.add(MAT.orangeDim, x, y, z, r * 2 + 0.08, 0.3, r * 2 + 0.08, Math.PI / 2, 0, 0);
+  // 01: launch gantry portals over the start deck.
+  const start = deckById(layout, 'start');
+  for (const z of [-2, -14]) portal(z, start.top, MAT.cyan);
+  // 03: reactor well under the big send.
+  const o3 = layout.links.find(k => k.from === 'o3_lip');
+  if (o3) {
+    const lip = deckById(layout, 'o3_lip'), hub3 = deckById(layout, o3.to);
+    const zMid = (minZ(lip) + maxZ(hub3)) / 2;
+    const well = new THREE.Mesh(GEO.well, MAT.orange);
+    well.rotation.x = Math.PI / 2; well.position.set(4, hub3.top - 24, zMid); root.add(well); singles.push(well);
+    const inner = new THREE.Mesh(GEO.wellInner, MAT.orangeDim);
+    inner.rotation.x = Math.PI / 2; inner.position.set(4, hub3.top - 28, zMid); root.add(inner); singles.push(inner);
   }
-
-  // 03 REACTOR CHASM: crane gantry over the well, reactor ring below, lift tower walls.
-  for (const side of [-1, 1]) {
-    boxes.add(MAT.structure, side * 15, (22 - 32) / 2, -186, 1.8, 54, 1.8);
-    boxes.strut(MAT.steel, v(side * 15, 12, -186), v(side * 9, 21.2, -186), 0.5);
+  // 04-05: exhaust stacks with hazard bands beside the last two sections.
+  for (const [x, z] of [[-20, -500], [17, -540], [-21, -600], [18, -650], [-20, -700]] as const) {
+    const base = height(z) - 30;
+    cyls.add(MAT.structure, x, base + 25, z, 5, 50, 5);
+    for (const dy of [30, 37, 44]) cyls.add(MAT.orangeDim, x, base + dy, z, 5.12, 0.6, 5.12);
+    cyls.add(MAT.orange, x, base + 49.9, z, 5.15, 0.25, 5.15);
   }
-  boxes.add(MAT.structure, 0, 21.8, -186, 32, 1.4, 2.2);
-  boxes.add(MAT.cyan, 0, 21.05, -186, 26, 0.08, 0.3);
-  for (let x = -13; x <= 13; x += 3.25) boxes.strut(MAT.steel, v(x, 21.1, -185.2), v(x + 1.6, 22.5, -185.2), 0.16);
-  const well = new THREE.Mesh(GEO.well, MAT.orange);
-  well.rotation.x = Math.PI / 2; well.position.set(-2, -9.5, -161); root.add(well); singles.push(well);
-  const wellInner = new THREE.Mesh(GEO.wellInner, MAT.orangeDim);
-  wellInner.rotation.x = Math.PI / 2; wellInner.position.set(-2, -13, -161); root.add(wellInner); singles.push(wellInner);
-  boxes.add(MAT.structure, -13.4, 8, -171, 0.8, 22, 28); // lift-tower spine behind the safe ledge
-  for (let y = 0; y <= 14; y += 3.5) boxes.add(MAT.cyanDim, -12.95, y, -171, 0.06, 0.1, 27);
-
-  // 04 CASCADE SPILLWAY: dam wall with horizontal ribs, spillway chutes outside the terraces.
-  boxes.add(MAT.structure, -17.5, -6, -240, 1.6, 44, 62);
-  for (let y = -12; y <= 14; y += 3.2) boxes.add(MAT.steel, -16.6, y, -240, 0.25, 0.22, 62);
-  for (let i = 0; i < 4; i++) boxes.add(MAT.cyanDim, -16.5, 9.5 - i * 2.5, -217 - i * 14, 0.06, 0.08, 9);
-  boxes.strut(MAT.steel, v(7.8, 12, -210), v(7.8, 2, -254), 0.5);
-  boxes.strut(MAT.steel, v(9.4, 13, -210), v(9.4, 3, -254), 0.35);
-
-  // 05 EXHAUST RUN: tall exhaust stacks with orange hazard bands.
-  for (const [x, z] of [[-17, -330], [12, -340], [-16, -356], [12, -368], [-15, -380]] as const) {
-    cyls.add(MAT.structure, x, -2, z, 5, 60, 5);
-    for (const y of [9, 16, 23]) cyls.add(MAT.orangeDim, x, y, z, 5.12, 0.6, 5.12);
-    cyls.add(MAT.orange, x, 27.9, z, 5.15, 0.25, 5.15);
-  }
-  // Distant context: instanced towers flanking the whole course, plus a deep floor grid.
+  // Distant context: instanced towers flanking the whole descent.
   let seed = 7;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let z = 20; z > -420; z -= 11) {
+  for (let z = 20; z > layout.bounds.minZ - 30; z -= 11) {
+    const base = height(z) - 40;
     for (const side of [-1, 1]) {
-      const x = side * (34 + rand() * 26), h = 18 + rand() * 46, sx = 5 + rand() * 7, sz = 5 + rand() * 9;
-      boxes.add(MAT.distant, x, -30 + h / 2, z + rand() * 6, sx, h, sz);
-      if (rand() > 0.55) boxes.add(rand() > 0.5 ? MAT.cyanDim : MAT.orangeDim, x - side * (sx / 2 + 0.02), -30 + h * (0.4 + rand() * 0.5), z, 0.05, 0.25, sz * 0.8);
+      const x = side * (34 + rand() * 26), h = 18 + rand() * 50, sx = 5 + rand() * 7, sz = 5 + rand() * 9;
+      boxes.add(MAT.distant, x, base + h / 2, z + rand() * 6, sx, h, sz);
+      if (rand() > 0.55) boxes.add(rand() > 0.5 ? MAT.cyanDim : MAT.orangeDim, x - side * (sx / 2 + 0.02), base + h * (0.4 + rand() * 0.5), z, 0.05, 0.25, sz * 0.8);
     }
   }
   root.add(getAbyss());
-  void layout;
 }

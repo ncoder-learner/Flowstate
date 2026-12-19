@@ -19,8 +19,9 @@ Product rules (plan §3, summarized):
 
 ## Current phase
 
-**Phase 0: Finish and freeze. Built; waiting for the owner's playtest.**
-Gate to Phase 1: the owner says the Gauntlet is fun.
+**Phase 0.5: Movement Identity. Built; waiting for the owner's playtest.**
+(Phase 0 was not approved: orange was easier than blue and it felt like a normal parkour game.)
+Gate to Phase 1: the owner says the movement feels special and the Gauntlet is fun.
 
 Build strictly one phase at a time in plan §5 order. At the end of each phase: stop, report
 (Code implemented / Build and CI verified / Browser tested / Quest tested / Known issues), wait for
@@ -36,8 +37,9 @@ approval, then update this section.
 - A passing build is not a playtest. Never claim gameplay works unless it was played; say exactly
   what was and wasn't tested (headless scripts and screenshots are "browser tested (headless)").
 - Before committing: `npm run check:encoding`, `npm run check:gauntlet`, `npm run build` (CI runs all three).
-- Every course gap must pass `check:gauntlet` (reach + landing windows from the real movement
-  physics in `src/game/duel/GauntletLimits.ts`). No guessed gaps.
+- Every course gap must pass `check:gauntlet` (reach + landing windows simulated from the real
+  movement model: `src/game/Momentum.ts` → `src/game/duel/GauntletLimits.ts`). No guessed gaps.
+  Change a movement number in Momentum.ts and the checker re-derives every limit.
 - DEV-only test hook: `window.__flowstate` plus the `data-fs-cmd` DOM bridge (teleport, view,
   state). It is stripped from production builds.
 

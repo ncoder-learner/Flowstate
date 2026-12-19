@@ -363,3 +363,26 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 /* Secondary "More Modes" screen: same index / copy / arrow rhythm as the hub buttons. */
 #modes .menu button{display:grid;grid-template-columns:40px 1fr auto;align-items:center;gap:10px;text-align:left}
 #modes .menu button .button-copy{display:flex;flex-direction:column;gap:3px}
+
+/* Phase 0.5 speed meter: stages RUN · QUICK · RUSH · SURGE · FLOWSTATE (src/game/Momentum.ts).
+   Cheap by design: one static radial gradient per overlay, only opacity/transform animate. */
+.speed-meter{margin-top:8px;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.speed-stage{font-size:13px;font-weight:800;letter-spacing:.2em;color:#7f9aa8;transition:color .2s}
+.speed-bar{width:150px;height:5px;border-radius:3px;background:rgba(120,170,200,.16);overflow:hidden}
+.speed-bar i{display:block;width:100%;height:100%;transform-origin:left center;transform:scaleX(0);background:linear-gradient(90deg,#3fd0f2 0%,#3fd0f2 55%,#e17430 80%,#b6a4ff 100%);transition:transform .12s linear}
+.sprint-state{font-size:10px;letter-spacing:.16em;color:#6f8796}
+body[data-speed-stage="1"] .speed-stage{color:#3fd0f2}
+body[data-speed-stage="2"] .speed-stage{color:#7fe3ff}
+body[data-speed-stage="3"] .speed-stage{color:#e17430}
+body[data-speed-stage="4"] .speed-stage{color:#d9d0ff;text-shadow:0 0 12px rgba(182,164,255,.9);animation:fs-stage-pulse .5s ease-in-out infinite alternate}
+@keyframes fs-stage-pulse{from{opacity:.75}to{opacity:1}}
+.speed-vignette,.perfect-flash{position:fixed;inset:0;pointer-events:none;opacity:0}
+.speed-vignette{transition:opacity .35s ease;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 52%,rgba(63,208,242,.16) 82%,rgba(63,208,242,.34) 100%)}
+.speed-vignette::after{content:"";position:absolute;inset:0;opacity:0;transition:opacity .35s ease;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 48%,rgba(157,134,255,.22) 80%,rgba(182,164,255,.45) 100%)}
+body[data-speed-stage="2"] .hud.active .speed-vignette{opacity:.35}
+body[data-speed-stage="3"] .hud.active .speed-vignette{opacity:.7}
+body[data-speed-stage="4"] .hud.active .speed-vignette{opacity:1}
+body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
+.perfect-flash{background:radial-gradient(ellipse at center,rgba(216,251,255,0) 38%,rgba(216,251,255,.4) 100%)}
+.perfect-flash.go{animation:fs-perfect .3s ease-out}
+@keyframes fs-perfect{0%{opacity:1}100%{opacity:0}}

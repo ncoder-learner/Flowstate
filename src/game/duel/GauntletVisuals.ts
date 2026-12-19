@@ -91,15 +91,17 @@ export function getSky(): THREE.Mesh {
 
 let dust: THREE.Points | null = null;
 /** Static drifting-dust field along the course for depth and speed parallax. */
-export function getDust(): THREE.Points {
+/** Drifting dust along the course. `heightAt(z)` is the course height there (the course descends). */
+export function getDust(heightAt: (z: number) => number = () => 0, minZ = -420): THREE.Points {
   if (dust) return dust;
   const count = 900, positions = new Float32Array(count * 3);
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < count; i++) {
+    const z = 15 - rand() * (15 - minZ);
     positions[i * 3] = -30 + rand() * 50;
-    positions[i * 3 + 1] = -10 + rand() * 32;
-    positions[i * 3 + 2] = 15 - rand() * 420;
+    positions[i * 3 + 1] = heightAt(z) - 10 + rand() * 32;
+    positions[i * 3 + 2] = z;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -108,8 +110,9 @@ export function getDust(): THREE.Points {
   return dust;
 }
 
-export type SignKind = 'safe-left' | 'safe-right' | 'safe-up' | 'risk-left' | 'risk-right' | 'risk-up';
-const SIGN_ROWS: SignKind[] = ['safe-left', 'safe-right', 'safe-up', 'risk-left', 'risk-right', 'risk-up'];
+export type SignKind = 'safe-left' | 'safe-right' | 'safe-up' | 'risk-left' | 'risk-right' | 'risk-up' | 'risk-slide' | 'risk-send';
+const SIGN_ROWS: SignKind[] = ['safe-left', 'safe-right', 'safe-up', 'risk-left', 'risk-right', 'risk-up', 'risk-slide', 'risk-send'];
+const SIGN_TEXT: Partial<Record<SignKind, string>> = { 'risk-slide': 'SLIDE THE CHUTE', 'risk-send': 'JUMP · JUMP · DASH' };
 let signMaterial: THREE.MeshBasicMaterial | null = null;
 const signGeometries = new Map<SignKind, THREE.PlaneGeometry>();
 
@@ -125,12 +128,13 @@ export function makeSign(kind: SignKind): THREE.Mesh | null {
       ctx.fillStyle = '#081019'; ctx.fillRect(0, y, 512, 64);
       ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.strokeRect(4, y + 4, 504, 56);
       ctx.fillStyle = color; ctx.font = 'bold 34px "Arial Black", Arial, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-      ctx.fillText(risk ? 'FAST · HIGH RISK' : 'SAFE LINE', 256, y + 34);
+      ctx.fillText(SIGN_TEXT[row] ?? (risk ? 'FAST · HIGH RISK' : 'SAFE LINE'), 256, y + 34);
       const dir = row.split('-')[1];
       for (const x of [44, 468]) {
         ctx.beginPath();
         if (dir === 'left') { ctx.moveTo(x + 14, y + 16); ctx.lineTo(x - 14, y + 32); ctx.lineTo(x + 14, y + 48); }
         else if (dir === 'right') { ctx.moveTo(x - 14, y + 16); ctx.lineTo(x + 14, y + 32); ctx.lineTo(x - 14, y + 48); }
+        else if (dir === 'slide') { ctx.moveTo(x - 16, y + 18); ctx.lineTo(x, y + 48); ctx.lineTo(x + 16, y + 18); }
         else { ctx.moveTo(x - 16, y + 46); ctx.lineTo(x, y + 16); ctx.lineTo(x + 16, y + 46); }
         ctx.closePath(); ctx.fill();
       }
@@ -251,9 +255,9 @@ export function getAbyss(): THREE.Mesh {
         gl_FragColor = vec4(col * fade, 1.0);
       }`,
   });
-  abyss = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), material);
+  abyss = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), material);
   abyss.rotation.x = -Math.PI / 2;
-  abyss.position.set(0, -31, -200);
+  abyss.position.set(0, -31, -380);
   abyss.renderOrder = -5;
   return abyss;
 }
@@ -309,6 +313,7 @@ const streakGeometry = new THREE.BoxGeometry(0.025, 0.025, 1);
 const streakMaterial = new THREE.MeshBasicMaterial({ color: 0x7fe6ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 const ringGeometry = new THREE.TorusGeometry(1, 0.05, 6, 40);
 const ringMaterial = new THREE.MeshBasicMaterial({ color: 0x8ff0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const landRingMaterial = new THREE.MeshBasicMaterial({ color: 0xd8fbff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 const STREAKS = 40;
 const fxDir = new THREE.Vector3(), fxRight = new THREE.Vector3(), fxUp = new THREE.Vector3(), fxTmp = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 const fxDummy = new THREE.Object3D();
@@ -317,6 +322,8 @@ const fxDummy = new THREE.Object3D();
 export class GauntletFx {
   readonly streaks = new THREE.InstancedMesh(streakGeometry, streakMaterial, STREAKS);
   readonly ring = new THREE.Mesh(ringGeometry, ringMaterial);
+  readonly landRing = new THREE.Mesh(ringGeometry, landRingMaterial);
+  private landTime = 1;
   private readonly points = new Float32Array(STREAKS * 3);
   private ringTime = 1;
   private dashGlow = 0;
@@ -324,7 +331,8 @@ export class GauntletFx {
   constructor(scene: THREE.Scene) {
     this.streaks.frustumCulled = false; this.streaks.visible = false;
     this.ring.visible = false; this.ring.frustumCulled = false;
-    scene.add(this.streaks, this.ring);
+    this.landRing.visible = false; this.landRing.frustumCulled = false; this.landRing.rotation.x = Math.PI / 2;
+    scene.add(this.streaks, this.ring, this.landRing);
   }
   private rand(): number { return (this.seed = (this.seed * 16807) % 2147483647) / 2147483647; }
   dash(eye: THREE.Vector3, velocity: THREE.Vector3): void {
@@ -336,7 +344,19 @@ export class GauntletFx {
     this.ringTime = 0; this.ring.visible = true;
     this.dashGlow = 1;
   }
+  /** Perfect landing: a bright ring expanding along the ground from the feet. */
+  land(eye: THREE.Vector3): void {
+    this.landRing.position.set(eye.x, eye.y - 1.62, eye.z);
+    this.landTime = 0; this.landRing.visible = true;
+    this.dashGlow = Math.max(this.dashGlow, 0.6);
+  }
   update(dt: number, eye: THREE.Vector3, velocity: THREE.Vector3, allowStreaks: boolean): void {
+    if (this.landRing.visible) {
+      this.landTime += dt;
+      const k = this.landTime / 0.28;
+      if (k >= 1) this.landRing.visible = false;
+      else { this.landRing.position.x = eye.x; this.landRing.position.z = eye.z; this.landRing.scale.setScalar(0.4 + k * 3.2); landRingMaterial.opacity = (1 - k) * (1 - k); }
+    }
     if (this.ring.visible) {
       this.ringTime += dt;
       const k = this.ringTime / 0.32;
@@ -372,7 +392,7 @@ export class GauntletFx {
     this.streaks.instanceMatrix.needsUpdate = true;
   }
   dispose(scene: THREE.Scene): void {
-    scene.remove(this.streaks, this.ring);
+    scene.remove(this.streaks, this.ring, this.landRing);
     this.streaks.dispose();
   }
 }

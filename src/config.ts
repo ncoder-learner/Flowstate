@@ -1,7 +1,7 @@
 export const FEEL = {
   coyoteTime: 0.10, jumpBufferTime: 0.11, airStrafeAcceleration: 11.5,
   grappleRange: 38, grappleAssistAngle: 0.095,
-  slideJumpMomentum: 1.06, slideJumpCarryTime: 0.18, slideJumpSpeedCap: 15.5,
+  slideJumpCarryTime: 0.18,
   slideCameraTilt: -0.045, speedFovScale: 0.22,
   windStartSpeed: 12, windFullSpeed: 19, windBasePitch: 75, windPitchRange: 190, windMaxVolume: 0.018,
   killHitstop: 0.025, bossKillSlowMotion: 0.62, sectorClearSlowMotion: 0.42, slowMotionScale: 0.24,
@@ -13,11 +13,10 @@ export const FEEL = {
   flowDamagePerTier: 0.04, flowAbilityRegenPerTier: 1.25,
   styleSpeedThreshold: 15, styleKillScore: 90,
   killAbilityRefund: 12, aggressionHealthRefund: 4,
-  // Air dash (bound in the Gauntlet): redirects all horizontal momentum along the view at
-  // max(airDashMinSpeed, speed + impulse), holds up to airDashSpeedCap, then eases back to the
-  // run cap over the last airDashDecayTime of the carry. The first airDashGlideTime runs at
-  // airDashGlideGravity x gravity (a short hang). Limits: src/game/duel/GauntletLimits.ts.
-  airDashAbilityCost: 20, airDashCooldown: 1.0, airDashImpulse: 9, airDashMinSpeed: 23,
-  airDashVertical: 3.0, airDashCarryTime: 0.6, airDashDecayTime: 0.35, airDashSpeedCap: 25,
+  // Air dash: redirects horizontal momentum along the view and ADDS speed (no cap; see
+  // src/game/Momentum.ts dashBoost and skillGain). The first airDashGlideTime runs at
+  // airDashGlideGravity x gravity (a short hang). airDashCarryTime drives the FOV kick and FX.
+  airDashAbilityCost: 20, airDashCooldown: 1.0,
+  airDashVertical: 3.0, airDashCarryTime: 0.6,
   airDashGlideTime: 0.22, airDashGlideGravity: 0.3, airDashStyleWindow: 0.8,
 } as const;

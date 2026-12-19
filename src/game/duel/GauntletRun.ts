@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RampSurface } from '../Momentum';
 import { buildGauntletCourse, type GauntletCourse } from './GauntletCourse';
 import { GauntletFx, getDust, getGauntletEnvironment, makeLabel, tickFxClock } from './GauntletVisuals';
 
@@ -14,6 +15,8 @@ export interface GauntletHost {
   readonly scene: THREE.Scene;
   readonly world: THREE.Group;
   readonly colliders: THREE.Box3[];
+  /** Sloped ground (chutes); the controller sticks to them and slides faster downhill. */
+  readonly ramps: RampSurface[];
   readonly renderer: THREE.WebGLRenderer;
   /** True while presenting in a headset (comfort: no speed streaks, fewer particles). */
   isVR(): boolean;
@@ -101,6 +104,7 @@ export function startGauntletRun(host: GauntletHost): GauntletRun {
   const course = buildGauntletCourse();
   host.world.add(course.root);
   for (const collider of course.colliders) host.colliders.push(collider.bounds);
+  for (const ramp of course.ramps) host.ramps.push(ramp);
   host.placePlayer(course.start, course.startYaw);
   const storedLayout = localStorage.getItem(LAYOUT_KEY);
   const storedBest = Number(localStorage.getItem(BEST_KEY)) || 0;
@@ -149,6 +153,8 @@ export function disposeGauntletRun(run: GauntletRun, host: GauntletHost): void {
   run.course.dispose();
   const owned = new Set(run.course.colliders.map(c => c.bounds));
   for (let i = host.colliders.length - 1; i >= 0; i--) if (owned.has(host.colliders[i])) host.colliders.splice(i, 1);
+  const ownedRamps = new Set(run.course.ramps);
+  for (let i = host.ramps.length - 1; i >= 0; i--) if (ownedRamps.has(host.ramps[i])) host.ramps.splice(i, 1);
   if (run.ghost) { host.scene.remove(run.ghost); run.ghost = null; }
   if (host.scene.fog instanceof THREE.FogExp2 && run.previousFog > 0) host.scene.fog.density = run.previousFog;
   for (const light of run.dimmedLights) light.intensity /= LIGHT_SCALE;
@@ -173,7 +179,7 @@ export function gauntletSectionIndex(run: GauntletRun, z: number): number {
 export function gauntletHud(run: GauntletRun, speed: number, playerZ: number, ability: GauntletAbilityState, out: GauntletHudText): GauntletHudText {
   const gates = run.course.checkpoints.length;
   const dashKey = ability.vr ? 'R-GRIP' : 'C';
-  out.ability = ability.dashCooldown > 0 ? 'AIR DASH ' + ability.dashCooldown.toFixed(1) + 's' : ability.energy < ability.dashCost ? 'AIR DASH · LOW ENERGY' : 'AIR DASH READY · ' + dashKey + ' IN THE AIR';
+  out.ability = ability.dashCooldown > 0 ? 'AIR DASH ' + ability.dashCooldown.toFixed(1) + 's' : ability.energy < ability.dashCost ? 'AIR DASH · LOW ENERGY' : 'AIR DASH READY · ' + dashKey + ' IN THE AIR · ' + (ability.vr ? 'A' : 'CTRL') + ' SLIDE';
   const next = run.checkpoint < gates ? run.course.checkpoints[run.checkpoint].position : run.course.finish.position;
   out.targetX = next.x; out.targetZ = next.z;
   out.targetLabel = run.checkpoint < gates ? 'NEXT · GATE ' + (run.checkpoint + 1) + ' / ' + gates : 'NEXT · FINISH ARCH';
@@ -235,7 +241,7 @@ export function updateGauntletRun(run: GauntletRun, host: GauntletHost, dt: numb
     if (host.hasStartInput()) { run.started = true; prev.copy(position); host.note('GAUNTLET LIVE // BUILD MOMENTUM'); }
     else return;
   }
-  if (position.y < course.layout.voidY) respawn(run, host);
+  if (position.y < course.layout.sections[gauntletSectionIndex(run, position.z)].voidY) respawn(run, host);
   run.time += dt;
   run.sampleAccumulator += dt;
   if (run.sampleAccumulator >= .1 && run.recordSamples.length < MAX_GHOST_SAMPLES) {
@@ -321,4 +327,9 @@ function finishGauntletRun(run: GauntletRun, host: GauntletHost): void {
 /** Dash feedback: shock ring along the dash direction + a burst of speed streaks. */
 export function gauntletDashFx(run: GauntletRun, host: GauntletHost): void {
   run.fx.dash(host.position, host.velocity);
+}
+
+/** Perfect-landing feedback in the world (also visible in a headset, where the HUD flash is not). */
+export function gauntletPerfectFx(run: GauntletRun, host: GauntletHost): void {
+  run.fx.land(host.position);
 }
