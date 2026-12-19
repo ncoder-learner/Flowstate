@@ -133,7 +133,7 @@ function makeSurfaceTexture(base:string,accent:string,repeat:number){
  for(let i=0;i<14500;i++){
   const light=random()>.53;ctx.fillStyle=light?'rgba(225,239,248,.045)':'rgba(0,0,0,.075)';
   const x=random()*512,y=random()*512,w=light?random()*2.2+.35:random()*1.4+.25;
-  ctx.fillRect(x,y,w,light?.7:1.4);
+  ctx.fillRect(x,y,w,light ? .7 : 1.4);
  }
  // Repeating 128px panel modules with inset bevels.
  for(let y=0;y<512;y+=128)for(let x=0;x<512;x+=128){
@@ -173,15 +173,15 @@ const floorMat=material(0x343e49,.88,.18),wallMat=material(0x66727e,.72,.34),dar
 floorMat.bumpMap=makeSurfaceDetailMap(9,'height');floorMat.bumpScale=.055;floorMat.roughnessMap=makeSurfaceDetailMap(9,'roughness');
 wallMat.bumpMap=makeSurfaceDetailMap(5,'height');wallMat.bumpScale=.035;wallMat.roughnessMap=makeSurfaceDetailMap(5,'roughness');
 darkMat.bumpMap=makeSurfaceDetailMap(4,'height');darkMat.bumpScale=.022;darkMat.roughnessMap=makeSurfaceDetailMap(4,'roughness');
-floorMat.map=makeSurfaceTexture('#242e39','#718391',9);wallMat.map=makeSurfaceTexture('#455462','#ff6338',5);darkMat.map=makeSurfaceTexture('#101a26','#68e5ff',4);
+floorMat.map=makeSurfaceTexture('#242e39','#718391',9);wallMat.map=makeSurfaceTexture('#455462','#ff6b35',5);darkMat.map=makeSurfaceTexture('#101a26','#68e5ff',4);
 floorMat.needsUpdate=wallMat.needsUpdate=darkMat.needsUpdate=true;
-const orangeMat=new THREE.MeshStandardMaterial({color:0xff6338,emissive:0x8f2410,emissiveIntensity:.82,metalness:.22,roughness:.34});
+const orangeMat=new THREE.MeshStandardMaterial({color:0xff6b35,emissive:0x8f2410,emissiveIntensity:.82,metalness:.22,roughness:.34});
 const parkourMat=material(0x263746,.48,.72),parkourEdgeMat=new THREE.MeshStandardMaterial({color:0x3bc8e8,emissive:0x12617b,emissiveIntensity:1.25,metalness:.58,roughness:.3});
 const blueMat=new THREE.MeshStandardMaterial({color:0x4e9acb,emissive:0x153b5b,emissiveIntensity:1.1});
 const box=new THREE.BoxGeometry(1,1,1),colliders:THREE.Box3[]=[];
 function block(x:number,y:number,z:number,sx:number,sy:number,sz:number,mat:THREE.Material,solid=true){const m=new THREE.Mesh(box,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=solid;m.receiveShadow=true;world.add(m);if(solid)colliders.push(new THREE.Box3().setFromObject(m));return m;}
 const trimMat=material(0x9aabb8,.38,.78),panelMat=material(0x263744,.52,.68),ventMat=material(0x101d27,.62,.5);
-const coolStrip=new THREE.MeshBasicMaterial({color:0x48dfff}),warmStrip=new THREE.MeshBasicMaterial({color:0xff783f}),warningStrip=new THREE.MeshBasicMaterial({color:0xffc45b});
+const coolStrip=new THREE.MeshBasicMaterial({color:0x48dfff}),warmStrip=new THREE.MeshBasicMaterial({color:0xff6b35}),warningStrip=new THREE.MeshBasicMaterial({color:0xffc45b});
 type ArtBoxInstance={x:number;y:number;z:number;sx:number;sy:number;sz:number;mat:THREE.Material};
 type ArtPipeInstance={x:number;y:number;z:number;r:number;length:number;mat:THREE.Material;axis:'x'|'y'|'z'};
 let activeArtBoxes:ArtBoxInstance[]=[],activeArtPipes:ArtPipeInstance[]=[];
@@ -571,7 +571,7 @@ function addParkourRoute(room:IndustrialRoom){
  const core=new THREE.Mesh(new THREE.IcosahedronGeometry(.52,1),new THREE.MeshStandardMaterial({color:0x9af7ff,emissive:0x2aaccb,emissiveIntensity:2.2,metalness:.35,roughness:.22}));
  const ring=new THREE.Mesh(new THREE.TorusGeometry(.78,.055,8,28),new THREE.MeshBasicMaterial({color:0x3bc8e8}));
  ring.rotation.x=Math.PI/2;root.add(core,ring);
- const orbit=new THREE.Mesh(new THREE.TorusGeometry(1.02,.018,6,36),new THREE.MeshBasicMaterial({color:room.variant===1?0xff6338:0x8beeff,transparent:true,opacity:.8}));
+ const orbit=new THREE.Mesh(new THREE.TorusGeometry(1.02,.018,6,36),new THREE.MeshBasicMaterial({color:room.variant===1?0xff6b35:0x8beeff,transparent:true,opacity:.8}));
  orbit.rotation.set(.72,.25,.2);root.add(orbit);
  const beacon=new THREE.PointLight(0x48d8ff,7,9);root.add(beacon);scene.add(root);
  roomObjectivePickups.push({root,roomIndex:Number(room.id.split('-').pop())-1,baseY:target.top+1.05,collected:false});
