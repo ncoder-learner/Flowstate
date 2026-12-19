@@ -175,7 +175,7 @@ export function buildGauntletCourse(): GauntletCourse {
 
   return {
     root, colliders, checkpoints, finishZ,
-    start: new THREE.Vector3(0, 1.7, 7),
+    start: new THREE.Vector3(0, 2.0, 5.2),
     length: 105,
   };
 }
