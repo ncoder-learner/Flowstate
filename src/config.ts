@@ -13,6 +13,7 @@ export const FEEL = {
   flowDamagePerTier: 0.04, flowAbilityRegenPerTier: 1.25,
   styleSpeedThreshold: 15, styleKillScore: 90,
   killAbilityRefund: 12, aggressionHealthRefund: 4,
-  airDashAbilityCost: 20, airDashCooldown: 1.35, airDashImpulse: 6.5,
-  airDashVertical: 1.0, airDashCarryTime: 0.16, airDashSpeedCap: 15.5, airDashStyleWindow: 0.8,
+  // Air dash is only bound in the Gauntlet. Burst cap decays back to the run cap over the carry time.
+  airDashAbilityCost: 20, airDashCooldown: 1.35, airDashImpulse: 10,
+  airDashVertical: 2.5, airDashCarryTime: 0.35, airDashSpeedCap: 19, airDashStyleWindow: 0.8,
 } as const;

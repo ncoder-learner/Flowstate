@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { buildGauntletCourse, type GauntletCourse } from './GauntletCourse';
 
 /**
- * Gauntlet run runtime: timer, gate crossing, void respawn, launch pads, tether
- * anchors, PB ghost, local records and HUD text. main.ts owns the movement
+ * Gauntlet run runtime: timer, gate crossing, void respawn, launch pads,
+ * PB ghost, local records and HUD text. main.ts owns the movement
  * controller and passes a GauntletHost so this module never reaches into
  * main.ts globals. Nothing here allocates per frame.
  */
@@ -16,7 +16,7 @@ export interface GauntletHost {
   getYaw(): number;
   isGrounded(): boolean;
   hasStartInput(): boolean;
-  /** Place the player at rest (zero velocity, grounded, tether cleared) facing `yaw`. */
+  /** Place the player at rest (zero velocity, grounded) facing `yaw`. */
   placePlayer(position: THREE.Vector3, yaw: number): void;
   /** Leave the ground with this velocity (pads). Refreshes the air jump. */
   launch(vx: number, vy: number, vz: number): void;
@@ -28,7 +28,10 @@ export interface GauntletHost {
 export interface GauntletResult { title: string; time: string; best: string; copy: string; splitsHtml: string }
 
 /** Movement-ability state main.ts reports for the HUD (one reused object). */
-export interface GauntletAbilityState { dashCooldown: number; energy: number; dashCost: number; tethered: boolean; tetherCooldown: number; vr: boolean }
+export interface GauntletAbilityState { dashCooldown: number; energy: number; dashCost: number; vr: boolean }
+
+/** HUD output, written into one reused object. */
+export interface GauntletHudText { title: string; copy: string; ability: string; targetLabel: string; targetX: number; targetZ: number; hint: string }
 
 type GhostSample = { t: number; x: number; y: number; z: number; yaw: number };
 
@@ -41,9 +44,9 @@ const GHOST_KEY = 'flowstate-gauntlet-ghost-v1';
 const LAYOUT_KEY = 'flowstate-gauntlet-layout-v1';
 const MAX_GHOST_SAMPLES = 3000;
 const RESPAWN_PENALTY = 2.5;
-const TETHER_RANGE = 38;
-const TETHER_CONE = Math.cos(THREE.MathUtils.degToRad(13));
 const GAUNTLET_FOG = 0.0072;
+/** Global scene lights are dimmed in the Gauntlet for contrast, then restored. */
+const LIGHT_SCALE = 0.55;
 
 export interface GauntletRun {
   course: GauntletCourse;
@@ -66,6 +69,7 @@ export interface GauntletRun {
   sampleAccumulator: number;
   padCooldown: number;
   previousFog: number;
+  dimmedLights: THREE.Light[];
 }
 
 const ghostGeometry = { body: new THREE.CapsuleGeometry(.27, .82, 4, 8), halo: new THREE.TorusGeometry(.52, .045, 6, 24) };
@@ -109,6 +113,7 @@ export function startGauntletRun(host: GauntletHost): GauntletRun {
     sampleAccumulator: 0,
     padCooldown: 0,
     previousFog: 0,
+    dimmedLights: [],
   };
   if (run.ghostSamples.length > 1) {
     const ghost = new THREE.Group();
@@ -122,6 +127,7 @@ export function startGauntletRun(host: GauntletHost): GauntletRun {
     run.ghost = ghost;
   }
   if (host.scene.fog instanceof THREE.FogExp2) { run.previousFog = host.scene.fog.density; host.scene.fog.density = GAUNTLET_FOG; }
+  for (const child of host.scene.children) if (child instanceof THREE.Light) { child.intensity *= LIGHT_SCALE; run.dimmedLights.push(child); }
   course.setNextGate(0);
   return run;
 }
@@ -132,6 +138,8 @@ export function disposeGauntletRun(run: GauntletRun, host: GauntletHost): void {
   for (let i = host.colliders.length - 1; i >= 0; i--) if (owned.has(host.colliders[i])) host.colliders.splice(i, 1);
   if (run.ghost) { host.scene.remove(run.ghost); run.ghost = null; }
   if (host.scene.fog instanceof THREE.FogExp2 && run.previousFog > 0) host.scene.fog.density = run.previousFog;
+  for (const light of run.dimmedLights) light.intensity /= LIGHT_SCALE;
+  run.dimmedLights = [];
   run.ghostSamples = [];
   run.recordSamples = [];
 }
@@ -144,43 +152,27 @@ export function gauntletSectionIndex(run: GauntletRun, z: number): number {
 
 /**
  * THE single source of truth for Gauntlet HUD text. Every Gauntlet write to the
- * objective panel and ability line goes through this function (main.ts calls it
- * from its 10 Hz HUD refresh and nowhere else).
+ * objective panel, ability line and next-gate compass goes through this function
+ * (main.ts calls it from its 10 Hz HUD refresh and nowhere else).
  */
-export function gauntletHud(run: GauntletRun, speed: number, playerZ: number, ability: GauntletAbilityState): { title: string; copy: string; ability: string } {
+export function gauntletHud(run: GauntletRun, speed: number, playerZ: number, ability: GauntletAbilityState, out: GauntletHudText): GauntletHudText {
   const gates = run.course.checkpoints.length;
-  const dashKey = ability.vr ? 'R-GRIP DASH' : 'C DASH';
-  const tetherKey = ability.vr ? 'A/B TETHER' : 'E TETHER';
-  const dash = ability.dashCooldown > 0 ? dashKey + ' ' + ability.dashCooldown.toFixed(1) + 's' : ability.energy < ability.dashCost ? dashKey + ' LOW ENERGY' : dashKey + ' READY';
-  const tether = ability.tethered ? tetherKey + ' LOCKED' : ability.tetherCooldown > 0 ? tetherKey + ' ' + ability.tetherCooldown.toFixed(1) + 's' : tetherKey + ' READY';
-  const abilityText = dash + ' · ' + tether;
-  if (!run.started) {
-    return {
-      title: 'THE GAUNTLET // 5 SECTIONS · ' + gates + ' GATES',
-      copy: 'MOVE TO START · CYAN = ROUTE · ORANGE = HIGH-RISK LINE' + (run.ghost ? ' · GHOST = PB' : run.staleRecord ? ' · NEW LAYOUT: PB RESETS' : ''),
-      ability: abilityText,
-    };
-  }
+  const dashKey = ability.vr ? 'R-GRIP' : 'C';
+  out.ability = ability.dashCooldown > 0 ? 'AIR DASH ' + ability.dashCooldown.toFixed(1) + 's' : ability.energy < ability.dashCost ? 'AIR DASH · LOW ENERGY' : 'AIR DASH READY · ' + dashKey + ' IN THE AIR';
+  const next = run.checkpoint < gates ? run.course.checkpoints[run.checkpoint].position : run.course.finish.position;
+  out.targetX = next.x; out.targetZ = next.z;
+  out.targetLabel = run.checkpoint < gates ? 'NEXT · GATE ' + (run.checkpoint + 1) + ' / ' + gates : 'NEXT · FINISH ARCH';
   const s = gauntletSectionIndex(run, playerZ), section = run.course.layout.sections[s];
-  const gateText = run.checkpoint >= gates ? 'FINISH ARCH' : 'GATE ' + (run.checkpoint + 1) + ' / ' + gates;
-  const delta = run.lastSplitDelta === null ? '' : ' · SPLIT ' + (run.lastSplitDelta <= 0 ? '−' : '+') + Math.abs(run.lastSplitDelta).toFixed(2) + 's';
-  return {
-    title: '0' + (s + 1) + ' ' + section.name + ' · ' + gateText,
-    copy: run.time.toFixed(2) + 's · ' + Math.round(speed) + ' M/S' + delta + (run.respawns ? ' · ' + run.respawns + ' DROP' + (run.respawns > 1 ? 'S' : '') : ''),
-    ability: abilityText,
-  };
-}
-
-/** Pick the tether anchor closest to the view direction (within a 13° cone and range). */
-export function pickGauntletAnchor(run: GauntletRun, eye: THREE.Vector3, direction: THREE.Vector3, out: THREE.Vector3): boolean {
-  let best = -1, found = false;
-  for (const anchor of run.course.anchors) {
-    const dx = anchor.x - eye.x, dy = anchor.y - eye.y, dz = anchor.z - eye.z, len = Math.hypot(dx, dy, dz);
-    if (len > TETHER_RANGE || len < 2.5) continue;
-    const dot = (dx * direction.x + dy * direction.y + dz * direction.z) / len;
-    if (dot >= TETHER_CONE && dot > best) { best = dot; out.copy(anchor); found = true; }
+  out.hint = section.hint;
+  if (!run.started) {
+    out.title = 'THE GAUNTLET // REACH THE FINISH ARCH';
+    out.copy = 'Pass ' + gates + ' cyan gates · clock starts when you move' + (run.ghost ? ' · ghost = your PB' : run.staleRecord ? ' · new layout: PB resets' : '');
+    return out;
   }
-  return found;
+  const delta = run.lastSplitDelta === null ? '' : ' · SPLIT ' + (run.lastSplitDelta <= 0 ? '−' : '+') + Math.abs(run.lastSplitDelta).toFixed(2) + 's';
+  out.title = '0' + (s + 1) + ' / 05 ' + section.name;
+  out.copy = run.time.toFixed(2) + 's · ' + Math.round(speed) + ' M/S' + delta + (run.respawns ? ' · ' + run.respawns + ' DROP' + (run.respawns > 1 ? 'S' : '') : '');
+  return out;
 }
 
 function updateGhost(run: GauntletRun): void {
@@ -219,6 +211,7 @@ function crossedPlane(prevZ: number, z: number, planeZ: number): number {
 export function updateGauntletRun(run: GauntletRun, host: GauntletHost, dt: number): void {
   if (run.finished) return;
   const position = host.position, course = run.course, prev = run.previous;
+  course.sky.position.copy(position);
   if (!run.started) {
     if (host.hasStartInput()) { run.started = true; prev.copy(position); host.note('GAUNTLET LIVE // BUILD MOMENTUM'); }
     else return;

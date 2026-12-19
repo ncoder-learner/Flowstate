@@ -18,10 +18,10 @@ export const REACH: Record<Exclude<Move, 'drop'>, readonly number[]> = {
   walk:     [15.20, 13.46, 12.43, 11.24, 9.82,  8.87,  7.60,  6.73,  NA,    NA,    NA],
   sprint:   [20.00, 17.71, 16.35, 14.79, 12.92, 11.67, 10.00, 8.85,  NA,    NA,    NA],
   slide:    [20.95, 18.66, 17.41, 15.85, 13.97, 12.82, 11.37, 10.43, 8.97,  NA,    NA],
-  dash:     [26.75, 23.52, 21.65, 19.46, 16.75, 14.98, 12.69, 11.02, NA,    NA,    NA], // sprint jump + air dash
+  dash:     [28.35, 25.12, 23.25, 21.06, 18.46, 16.69, 14.60, 13.01, NA,    NA,    NA], // sprint jump + air dash
   airjump:  [33.33, 30.42, 28.75, 26.88, 24.79, 23.54, 21.88, 20.73, 20.73, 18.75, 15.83], // sprint jump + air jump
   slideair: [34.28, 31.47, 29.80, 28.03, 25.95, 24.80, 23.24, 22.30, 20.85, 20.22, 17.72], // slide jump + air jump
-  airdash:  [39.15, 35.60, 33.63, 31.33, 28.73, 27.27, 25.60, 24.35, 23.73, 21.33, 17.79], // sprint + air jump + dash
+  airdash:  [40.85, 37.21, 35.23, 33.04, 30.44, 28.98, 27.31, 26.06, 25.54, 23.25, 19.86], // sprint + air jump + dash
 };
 /** Max feet height gain (m) per move: single jump 2.90, slide jump 3.21, +air jump 5.40 / 5.72. */
 export const MAX_RISE: Record<Exclude<Move, 'drop'>, number> = {

@@ -12,7 +12,7 @@ export function runCheck(): boolean {
     const a = byId.get(link.from), b = byId.get(link.to);
     if (!a || !b) { fail(`unknown deck in ${link.from} -> ${link.to}`); continue; }
     const gap = planGap(a, b), dh = b.top - a.top;
-    if (link.move === 'grapple' || link.move === 'pad') {
+    if (link.move === 'pad') {
       console.log(`  ${link.line.padEnd(8)} ${(link.from + ' -> ' + link.to).padEnd(22)} gap ${gap.toFixed(1).padStart(5)} dh ${dh.toFixed(1).padStart(5)}  ${link.move} (simulated separately)`);
       continue;
     }
@@ -51,7 +51,7 @@ export function runCheck(): boolean {
   const rows: [string, number, number][] = [
     ['01 launch', est(['start', 's1_a', 's1_b', 's1_c', 'plaza']), est(['start', 's1_beam', 'plaza'])],
     ['02 pylons', est(['plaza', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'pump']), est(['plaza', 'rack', 'pump'])],
-    ['03 chasm', est(['pump', 'ledge3', 'crane'], ['lift_a', 'lift_b']) + 0.8, est(['pump', 'crane']) + 0.6],
+    ['03 chasm', est(['pump', 'ledge3', 'crane'], ['lift_a', 'lift_b']) + 0.8, est(['pump', 'c1', 'c2', 'c3', 'crane']) + 0.4],
     ['04 spillway', est(['crane', 't1', 't2', 't3', 't4', 'run4']), est(['crane', 'spill', 'run4'])],
     ['05 exhaust', est(['fb', 'e1', 'e2', 'e3', 'finish'], ['lift_e']), est(['fb', 'x1', 'finish'])],
   ];

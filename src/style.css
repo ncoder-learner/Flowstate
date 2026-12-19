@@ -356,3 +356,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .hub-console .menu button.primary .button-arrow{color:#21140f}
 .hub-console .menu button:focus-visible,
 .console-footer button:focus-visible{outline-color:var(--fs-cyan)}
+
+/* Gauntlet is a pure movement course: hide combat readouts. */
+.hud.gauntlet .weapon, .hud.gauntlet #health { display: none; }
