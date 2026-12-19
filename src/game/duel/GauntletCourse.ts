@@ -95,6 +95,26 @@ export function buildGauntletCourse(): GauntletCourse {
     }
   }
 
+  // Architectural ribs frame the route without adding collision cost.
+  for (const z of [-8, -27, -47, -66, -86]) {
+    for (const side of [-1, 1]) {
+      addBox(root, [], new THREE.Vector3(0.18, 5.8, 0.22), new THREE.Vector3(side * 5.75, 2.9, z), MAT.dark, 'obstacle');
+      addBox(root, [], new THREE.Vector3(0.75, 0.12, 0.24), new THREE.Vector3(side * 5.75, 5.65, z), MAT.orange, 'obstacle');
+    }
+    addBox(root, [], new THREE.Vector3(11.5, 0.16, 0.24), new THREE.Vector3(0, 5.7, z), MAT.edge, 'obstacle');
+  }
+
+  // Directional floor chevrons give players a readable visual line at speed.
+  const stripeMaterial = new THREE.MeshBasicMaterial({ color: 0x48d8ff, transparent: true, opacity: 0.68 });
+  for (const [z, top] of [[-5, 0], [-17, 0.4], [-51, 0.6], [-69, 0.3], [-84, 0.3]] as const) {
+    for (const x of [-1.35, 0, 1.35]) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 1.15), stripeMaterial);
+      stripe.position.set(x, top + 0.025, z);
+      stripe.rotation.y = x === 0 ? 0 : x < 0 ? -0.18 : 0.18;
+      root.add(stripe);
+    }
+  }
+
   // Main route: low clearance beam, raised landing, and a pair of precision jumps.
   addBox(root, colliders, new THREE.Vector3(5.4, 0.35, 0.5), new THREE.Vector3(0, 2.08, -12), MAT.orange, 'obstacle');
   addBox(root, colliders, new THREE.Vector3(3.8, 0.45, 5.2), new THREE.Vector3(-0.8, 2.05, -31), MAT.edge);
