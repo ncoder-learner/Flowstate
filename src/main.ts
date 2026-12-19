@@ -190,29 +190,63 @@ function artCylinder(x:number,y:number,z:number,r:number,length:number,mat:THREE
 function dressIndustrialSpace(width:number,depth:number,centerZ:number,ceilingY:number){
  activeArtBoxes=[];activeArtPipes=[];
  const halfW=width/2,halfD=depth/2,startZ=centerZ-halfD+3,endZ=centerZ+halfD-3;
- for(const side of [-1,1]){const wallX=side*(halfW-.58);
-  for(let z=startZ;z<=endZ;z+=5.5){
-   artBox(wallX,4.65,z,.16,5.5,4.9,panelMat);artBox(wallX-side*.095,4.65,z,.045,5.25,.075,trimMat);
-   artBox(wallX-side*.105,7.25,z,.055,.08,4.65,side<0?coolStrip:warmStrip);
-   for(let v=-2;v<=2;v++)artBox(wallX-side*.13,4.25,z+v*.48,.035,.055,.32,ventMat);
-   artBox(wallX-side*.14,2.05,z,.045,.08,3.8,side<0?coolStrip:warmStrip);
-   artBox(wallX-side*.16,5.1,z+2.25,.16,7.5,.18,trimMat);artBox(wallX-side*.2,5.1,z-2.25,.16,7.5,.18,trimMat);
-   artCylinder(side*(halfW-1.05),8.05,z,.13,4.8,trimMat,'z');artCylinder(side*(halfW-1.42),8.05,z,.075,4.8,side<0?coolStrip:warmStrip,'z');
+ // A clean motorsport-paddock language: large architectural panels, deliberate light rails,
+ // and a small number of structural frames. Instancing keeps the Quest draw-call budget low.
+ for(const side of [-1,1]){
+  const wallX=side*(halfW-.52),accent=side<0?coolStrip:warmStrip;
+  for(let z=startZ;z<=endZ;z+=7){
+   artBox(wallX,4.7,z,.2,5.8,6.25,panelMat);
+   artBox(wallX-side*.12,4.7,z,.055,5.35,5.8,trimMat);
+   artBox(wallX-side*.16,7.25,z,.06,.055,5.45,accent);
+   artBox(wallX-side*.16,2.15,z,.06,.055,4.7,accent);
+   artBox(wallX-side*.17,4.7,z-2.9,.07,5.1,.09,trimMat);
+   artBox(wallX-side*.17,4.7,z+2.9,.07,5.1,.09,trimMat);
   }
-  artCylinder(side*(halfW-1.05),8.7,centerZ,.22,depth-5,trimMat,'z');artCylinder(side*(halfW-1.05),8.25,centerZ,.11,depth-5,side<0?coolStrip:warmStrip,'z');
+  for(let z=startZ+3;z<endZ;z+=14){
+   artBox(wallX-side*.2,4.7,z,.22,7.1,.28,trimMat);
+   artCylinder(side*(halfW-1.05),8.05,z,.12,6.1,trimMat,'z');
+  }
+  artCylinder(side*(halfW-1.3),8.22,centerZ,.075,depth-5,accent,'z');
  }
- for(let z=startZ;z<=endZ;z+=7){artBox(0,ceilingY-.65,z,width-1.5,.34,.42,trimMat);artBox(0,ceilingY-.43,z,width-2.2,.055,.16,ventMat);
-  for(const side of [-1,1]){artBox(side*halfW*.34,ceilingY-1.1,z,.22,1.1,.24,panelMat);artBox(side*halfW*.34,ceilingY-.53,z,.28,.07,.3,side<0?coolStrip:warmStrip);}
+ // Overhead gantries establish scale and rhythm without filling the ceiling with small parts.
+ for(let z=startZ+2;z<endZ;z+=12){
+  artBox(0,ceilingY-.55,z,width-1.4,.34,.5,trimMat);
+  artBox(0,ceilingY-.32,z,width-2.4,.055,.12,ventMat);
+  artBox(0,ceilingY-.28,z-1.1,3.4,.045,.12,coolStrip);
+  artBox(0,ceilingY-.28,z+1.1,3.4,.045,.12,warmStrip);
  }
- for(let z=startZ;z<=endZ;z+=3.5){artBox(0,.025,z,width*.56,.035,.045,ventMat);artBox(-width*.31,.035,z,.055,.025,1.2,coolStrip);artBox(width*.31,.035,z,.055,.025,1.2,warmStrip);}
- for(let z=startZ;z<=endZ;z+=8)for(const side of [-1,1]){artBox(side*width*.31,.035,z,4.4,.045,2.8,panelMat);for(let k=-3;k<=3;k++)artBox(side*width*.31+k*.48,.064,z,.035,.018,2.35,trimMat);artBox(side*width*.31,.075,z-1.2,3.9,.025,.045,side<0?coolStrip:warmStrip);}
- for(const end of [-1,1]){const z=centerZ+end*(halfD-.62);for(const x of [-width*.32,0,width*.32]){artBox(x,4.4,z-end*.13,3.6,6.8,.2,panelMat);artBox(x,7.85,z-end*.25,3.35,.12,.12,warningStrip);for(let n=-2;n<=2;n++)artBox(x+n*.55,4.2,z-end*.25,.075,4.7,.1,trimMat);}}
- for(let z=startZ+2;z<endZ;z+=13){artBox(0,ceilingY-1.65,z,5.2,.12,.42,ventMat);artBox(0,ceilingY-1.56,z,4.4,.045,.16,coolStrip);artBox(-width*.22,ceilingY-1.55,z,.8,.06,.22,warmStrip);artBox(width*.22,ceilingY-1.55,z,.8,.06,.22,warmStrip);}
- const boxGroups=new Map<THREE.Material,ArtBoxInstance[]>();for(const item of activeArtBoxes){const list=boxGroups.get(item.mat)||[];list.push(item);boxGroups.set(item.mat,list);}
- const dummy=new THREE.Object3D();for(const [mat,items] of boxGroups){const mesh=new THREE.InstancedMesh(box,mat,items.length);items.forEach((item,index)=>{dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(0,0,0);dummy.scale.set(item.sx,item.sy,item.sz);dummy.updateMatrix();mesh.setMatrixAt(index,dummy.matrix);});mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);}
- const pipeGroups=new Map<THREE.Material,ArtPipeInstance[]>();for(const item of activeArtPipes){const list=pipeGroups.get(item.mat)||[];list.push(item);pipeGroups.set(item.mat,list);}
- const pipeGeo=new THREE.CylinderGeometry(1,1,1,12);for(const [mat,items] of pipeGroups){const mesh=new THREE.InstancedMesh(pipeGeo,mat,items.length);items.forEach((item,index)=>{dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(item.axis==='z'?Math.PI/2:0,0,item.axis==='x'?Math.PI/2:0);dummy.scale.set(item.r,item.length,item.r);dummy.updateMatrix();mesh.setMatrixAt(index,dummy.matrix);});mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);}
- for(let z=startZ+8;z<endZ;z+=22){const light=new THREE.PointLight(Math.floor((z-startZ)/22)%2===0?0x69dfff:0xff925c,18,22,2);light.position.set(0,ceilingY-2.2,z);scene.add(light);arenaLights.push(light);}
+ // Floor lane markings guide forward motion and reinforce the track-inspired identity.
+ for(const side of [-1,1]){
+  artBox(side*width*.34,.035,centerZ,.055,.025,depth-7,side<0?coolStrip:warmStrip);
+  artBox(side*width*.22,.026,centerZ,.035,.02,depth-7,ventMat);
+ }
+ artBox(0,.026,centerZ,.035,.02,depth-7,trimMat);
+ for(const end of [-1,1]){
+  const z=centerZ+end*(halfD-.55);
+  artBox(0,4.55,z,width-1.2,7.2,.24,panelMat);
+  artBox(0,7.95,z-end*.18,width-2,.1,.14,warningStrip);
+  for(const side of [-1,1])artBox(side*(width*.32),4.5,z-end*.2,.12,5.6,.14,trimMat);
+ }
+ const boxGroups=new Map<THREE.Material,ArtBoxInstance[]>();
+ for(const item of activeArtBoxes){const list=boxGroups.get(item.mat)||[];list.push(item);boxGroups.set(item.mat,list);}
+ const dummy=new THREE.Object3D();
+ for(const [mat,items] of boxGroups){
+  const mesh=new THREE.InstancedMesh(box,mat,items.length);
+  items.forEach((item,index)=>{dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(0,0,0);dummy.scale.set(item.sx,item.sy,item.sz);dummy.updateMatrix();mesh.setMatrixAt(index,dummy.matrix);});
+  mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);
+ }
+ const pipeGroups=new Map<THREE.Material,ArtPipeInstance[]>();
+ for(const item of activeArtPipes){const list=pipeGroups.get(item.mat)||[];list.push(item);pipeGroups.set(item.mat,list);}
+ const pipeGeo=new THREE.CylinderGeometry(1,1,1,12);
+ for(const [mat,items] of pipeGroups){
+  const mesh=new THREE.InstancedMesh(pipeGeo,mat,items.length);
+  items.forEach((item,index)=>{dummy.position.set(item.x,item.y,item.z);dummy.rotation.set(item.axis==='z'?Math.PI/2:0,0,item.axis==='x'?Math.PI/2:0);dummy.scale.set(item.r,item.length,item.r);dummy.updateMatrix();mesh.setMatrixAt(index,dummy.matrix);});
+  mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);
+ }
+ for(let z=startZ+8;z<endZ;z+=16){
+  const light=new THREE.PointLight(Math.floor((z-startZ)/16)%2===0?0x69dfff:0xff925c,13,18,2);
+  light.position.set(0,ceilingY-2.1,z);scene.add(light);arenaLights.push(light);
+ }
  activeArtBoxes=[];activeArtPipes=[];
 }
 function clear(g:THREE.Group){const disposed=new Set<THREE.Material>();for(const o of [...g.children]){g.remove(o);o.traverse(child=>{if(child instanceof THREE.Mesh){if(child.geometry!==box)child.geometry.dispose();const mats=Array.isArray(child.material)?child.material:[child.material];for(const mat of mats){if(!([floorMat,wallMat,darkMat,orangeMat,blueMat,gunDark,gunEdge,gunAccent,gunBlue,hitProxyMaterial] as THREE.Material[]).includes(mat)&&!disposed.has(mat)){mat.dispose();disposed.add(mat);}}}});}}
