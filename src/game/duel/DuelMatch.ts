@@ -80,7 +80,7 @@ export function resolveShowdownRound(
   if (state.phase !== 'showdown') return state;
 
   const points = winner ? { ...state.points, [winner]: state.points[winner] + 1 } : state.points;
-  const roundWinners = [...state.roundWinners, winner ?? 'DRAW'];
+  const roundWinners: Array<DuelPlayerId | 'DRAW'> = [...state.roundWinners, winner ?? 'DRAW'];
   if (winner && points[winner] >= 2) {
     return { ...state, phase: 'results', points, roundWinners, winner, suddenDeath: false };
   }
