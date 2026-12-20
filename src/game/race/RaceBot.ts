@@ -7,23 +7,29 @@
  * speed), the same momentum model (src/game/Momentum.ts: slide friction and slope
  * acceleration, ground bleed, air drag, slide entry / slide-jump / dash / perfect
  * landing gains), the same jump speeds, coyote time, jump buffer, air jump, dash
- * energy and cooldown, the same collision box against the same colliders, and the
+ * energy and cooldown, the same collision (src/game/MoveCollide.ts: step-up, ledge
+ * catch, corner nudge, slide height) against the same colliders, the same pads, and the
  * same deck and ramp support. No speed is given that a player could not get.
  *
  * BRAIN: presses the same inputs a player would (forward, Slide, Jump, Dash,
  * turning its view at a human rate). It follows the blue or orange line per
- * section by difficulty and plans each send with the checker's flight model
- * (GauntletLimits.flight): the middle of the widest air-jump/dash timing window.
+ * section and plans each send with the checker's flight models (GauntletLimits /
+ * RaceLimits): the middle of the widest air-jump/dash timing window. It slides
+ * under slots, hits launch pads (air jump at the top when needed), and dashes
+ * across on the drift sends. Every race varies like a person would: reaction to
+ * GO, line choice (normal), timing noise, perfect-landing rate, the odd fumble.
  *   easy:   blue everywhere, jumps early or late, hesitates at some hops, no perfect landings.
- *   normal: orange on the single-send sections, blue on the kicker chain, timing noise,
- *           about half its landings perfect.
- *   hard:   orange everywhere, perfect landings, slides the hubs.
+ *   normal: orange or blue per section, decided per race (orange more often early), timing
+ *           noise, about half its landings perfect, fumbles a send now and then.
+ *   hard:   orange everywhere, most landings perfect, slides the hubs, rarely fumbles.
  */
 import * as THREE from 'three';
 import { FEEL } from '../../config';
 import { airSpeedStep, groundSpeedStep, MOMENTUM, normalLandingSpeed, skillGain, slideEntrySpeed, type RampSurface } from '../Momentum';
 import { flight, sendReach, slideRunup, takeoff } from '../duel/GauntletLimits';
-import type { RaceDeck, RaceHalf, RaceLayout, RaceLink, RaceRamp } from './RaceCourse';
+import { applyPad, moveWithCollision, padUnder, standBlocked, type MoveResult, type MoverState, type SpeedPad } from '../MoveCollide';
+import type { RaceDeck, RaceHalf, RaceLayout, RaceLink, RaceRamp, RaceSlot } from './RaceCourse';
+import { bestDriftPlan, padPlan } from './RaceLimits';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 export const BOT_DIFFICULTIES: BotDifficulty[] = ['easy', 'normal', 'hard'];
@@ -47,20 +53,18 @@ export class RacerBody {
   perfects = 0;
   /** Set for one tick when the body touches down (true = perfect). */
   landedPerfect: boolean | null = null;
-  private readonly probe = new THREE.Vector3();
-  constructor(private readonly colliders: THREE.Box3[], private readonly ramps: RampSurface[]) {}
+  private readonly mover: MoverState = { grounded: true, coyote: 0, sliding: false };
+  private readonly moved: MoveResult = { stepped: false, airStep: false, blocked: false, headOn: false };
+  private lastPad = '';
+  /** Set for one tick when a pad fires (for sounds). */
+  padFired: SpeedPad | null = null;
+  constructor(private readonly colliders: THREE.Box3[], private readonly ramps: RampSurface[], private readonly pads: SpeedPad[] = []) {}
 
   place(x: number, eyeY: number, z: number, yaw: number): void {
     this.position.set(x, eyeY, z); this.velocity.set(0, 0, 0); this.yaw = yaw;
     this.grounded = true; this.wasGrounded = true; this.coyote = FEEL.coyoteTime; this.airJumps = 1;
     this.sliding = false; this.slideCooldown = 0; this.jumpBuffer = 0; this.dashCarry = 0;
     this.airTime = 0; this.pressAge = 9; this.landGrace = 0; this.landAwarded = true; this.rampGrade = 0;
-  }
-
-  private collides(x: number, y: number, z: number): boolean {
-    const minY = y - 1.66, maxY = y - 0.08, minX = x - R, maxX = x + R, minZ = z - R, maxZ = z + R;
-    for (const c of this.colliders) if (c.max.y > minY && c.min.y < maxY && c.max.x > minX && c.min.x < maxX && c.max.z > minZ && c.min.z < maxZ) return true;
-    return false;
   }
 
   private perfect(late: boolean): void {
@@ -91,7 +95,13 @@ export class RacerBody {
     if (input.slideHeld && this.grounded && !this.sliding && hs > MOMENTUM.slideStartSpeed && this.slideCooldown <= 0) {
       this.sliding = true; const k = slideEntrySpeed(hs, runMax) / hs; v.x *= k; v.z *= k;
     }
-    if (this.sliding && (!input.slideHeld || hs < MOMENTUM.slideEndSpeed || (!this.grounded && this.coyote <= 0))) { this.sliding = false; this.slideCooldown = 0.2; }
+    if (this.sliding && (!input.slideHeld || hs < MOMENTUM.slideEndSpeed || (!this.grounded && this.coyote <= 0))) {
+      // Under a slot you cannot stand up: the slide goes on, at a crawl at least.
+      if (this.grounded && standBlocked(this.colliders, p)) {
+        const min = MOMENTUM.slideEndSpeed + 0.5;
+        if (hs < min) { if (hs > 0.01) { v.x *= min / hs; v.z *= min / hs; } else { v.x = -Math.sin(this.yaw) * min; v.z = -Math.cos(this.yaw) * min; } }
+      } else { this.sliding = false; this.slideCooldown = 0.2; }
+    }
     if (this.slideCooldown > 0) this.slideCooldown = Math.max(0, this.slideCooldown - dt);
     const accel = this.grounded ? (this.sliding ? 4.2 : 21) : FEEL.airStrafeAcceleration;
     const before = Math.hypot(v.x, v.z);
@@ -121,13 +131,10 @@ export class RacerBody {
       if (this.sliding) { const s = Math.hypot(v.x, v.z); if (s > 0.01) { const k = (s + skillGain(MOMENTUM.slideJumpBoost, s)) / s; v.x *= k; v.z *= k; } this.sliding = false; this.slideCooldown = 0.3; }
       this.grounded = false; this.coyote = 0; this.jumpBuffer = 0;
     }
-    // Horizontal movement in small steps, x then z, like the controller.
-    const steps = Math.min(96, Math.max(1, Math.ceil(Math.max(Math.abs(v.x * dt), Math.abs(v.z * dt)) / 0.12)));
-    const sx = v.x * dt / steps, sz = v.z * dt / steps;
-    for (let i = 0; i < steps; i++) {
-      if (!this.collides(p.x + sx, p.y, p.z)) p.x += sx; else { v.x = 0; this.sliding = false; }
-      if (!this.collides(p.x, p.y, p.z + sz)) p.z += sz; else { v.z = 0; this.sliding = false; }
-    }
+    // Horizontal movement: the shared collision rules.
+    this.mover.grounded = this.grounded; this.mover.coyote = this.coyote; this.mover.sliding = this.sliding;
+    moveWithCollision(this.colliders, p, v, dt, this.mover, this.moved);
+    this.sliding = this.mover.sliding;
     // Support: deck tops (descending), then ramps.
     const ny = p.y + v.y * dt;
     let support: THREE.Box3 | undefined;
@@ -150,6 +157,16 @@ export class RacerBody {
     if (support || !isNaN(rampTop)) {
       p.y = (support ? support.max.y : rampTop) + EYE; landed = !this.grounded; v.y = 0; this.grounded = true; this.coyote = FEEL.coyoteTime; this.airJumps = 1;
     } else { p.y = ny; this.grounded = false; this.coyote = Math.max(0, this.coyote - dt); }
+    // Pads, once per visit.
+    this.padFired = null;
+    if (this.pads.length) {
+      const pad = padUnder(this.pads, p, this.grounded);
+      if (pad && pad.id !== this.lastPad) {
+        applyPad(pad, v); this.padFired = pad;
+        if (pad.kind === 'launch') { this.grounded = false; this.coyote = 0; this.airJumps = 1; this.sliding = false; }
+      }
+      this.lastPad = pad ? pad.id : '';
+    }
     if (landed && !this.wasGrounded) {
       if (this.airTime >= MOMENTUM.perfectMinAirTime) {
         if (this.pressAge <= MOMENTUM.perfectWindowBefore) this.perfect(false);
@@ -171,8 +188,10 @@ export class RacerBody {
 // Brain
 // ---------------------------------------------------------------------------
 interface Profile {
-  /** Line per section: true = orange. */
-  fast: (section: number) => boolean;
+  /** Chance per section that this race takes the orange line there. */
+  fastChance: number[];
+  /** Chance a send is fumbled (timing far off: it may fall short). */
+  fumble: number;
   /** Chance a landing is perfect (Slide pressed just before touchdown). */
   perfect: number;
   /** Blue takeoff: metres before the edge, min..max. */
@@ -181,17 +200,17 @@ interface Profile {
   hesitate: number; hesitateTime: [number, number];
   /** Send timing noise (s, standard deviation). */
   timingNoise: number;
-  /** Reaction to GO (s). */
-  reaction: number;
+  /** Reaction to GO (s): min..max, per race. */
+  reaction: [number, number];
   /** Slides across hubs between orange sends (expert habit). */
   slideHubs: boolean;
   /** View turn rate (rad/s). */
   turnRate: number;
 }
 const PROFILES: Record<BotDifficulty, Profile> = {
-  easy: { fast: () => false, perfect: 0, takeoff: [0.5, 1.4], hesitate: 0.3, hesitateTime: [0.25, 0.6], timingNoise: 0, reaction: 0.6, slideHubs: false, turnRate: 4 },
-  normal: { fast: s => s !== 1, perfect: 0.5, takeoff: [0.3, 0.9], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0.03, reaction: 0.35, slideHubs: false, turnRate: 6 },
-  hard: { fast: () => true, perfect: 1, takeoff: [0.2, 0.5], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0, reaction: 0.2, slideHubs: true, turnRate: 8 },
+  easy: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.5, 1.4], hesitate: 0.3, hesitateTime: [0.25, 0.6], timingNoise: 0, reaction: [0.5, 0.9], slideHubs: false, turnRate: 4 },
+  normal: { fastChance: [0.95, 0.85, 0.75, 0.7, 0.75, 0.9], fumble: 0.08, perfect: 0.5, takeoff: [0.3, 0.9], hesitate: 0.08, hesitateTime: [0.15, 0.35], timingNoise: 0.04, reaction: [0.3, 0.5], slideHubs: false, turnRate: 6 },
+  hard: { fastChance: [1, 1, 1, 1, 1, 1], fumble: 0.03, perfect: 0.85, takeoff: [0.2, 0.5], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0.025, reaction: [0.18, 0.3], slideHubs: true, turnRate: 8 },
 };
 
 type Plan = { airAt: number; dashAt: number };
@@ -228,7 +247,12 @@ export class RaceBot {
   private path: RaceLink[] = [];
   private index = 0;
   private accumulator = 0;
-  private air: { t: number; plan: Plan | null; airDone: boolean; dashDone: boolean; perfect: boolean; link: RaceLink } | null = null;
+  private air: { t: number; plan: Plan | null; airDone: boolean; dashDone: boolean; perfect: boolean; link: RaceLink; aimLat?: number; aimAlong?: number } | null = null;
+  private readonly slots: RaceSlot[];
+  private readonly pads: SpeedPad[];
+  /** Line per section for this race (true = orange), and the reaction to GO. */
+  private readonly lines: boolean[];
+  readonly reaction: number;
   private hesitation = 0;
   private hesitatedFor: RaceLink | null = null;
   private takeoffMargin = 0.4;
@@ -239,12 +263,16 @@ export class RaceBot {
   section = 0;
   input: RacerInput = { forward: false, slideHeld: false, jumpPress: false, slidePress: false, dash: false };
 
-  constructor(layout: RaceLayout, readonly half: RaceHalf, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], seed = 1) {
-    this.body = new RacerBody(colliders, ramps);
+  constructor(layout: RaceLayout, readonly half: RaceHalf, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], pads: SpeedPad[] = [], seed = 1) {
+    this.body = new RacerBody(colliders, ramps, pads);
     this.profile = PROFILES[difficulty];
     for (const d of layout.decks) this.decks.set(d.id, d);
     for (const r of layout.ramps) this.ramps.set(r.id, r);
     this.rngState = seed * 7919 + 17;
+    this.slots = layout.slots.filter(sl => sl.side === half.side || sl.side === 'shared');
+    this.pads = pads;
+    this.lines = half.sections.map((_, i) => this.rand() < (this.profile.fastChance[i] ?? 1));
+    this.reaction = this.profile.reaction[0] + this.rand() * (this.profile.reaction[1] - this.profile.reaction[0]);
     for (const k of half.links) {
       if (k.move !== 'send' || k.chainFrom === undefined) continue;
       // Speed needed at the kicker's far end (no entry boost: already sliding) to clear the send with 3% spare.
@@ -281,7 +309,7 @@ export class RaceBot {
   private replan(section: number): void {
     this.path = [];
     for (let s = section; s < this.half.sections.length; s++) {
-      const line = this.profile.fast(s) ? 'fast' : 'safe';
+      const line = this.lines[s] ? 'fast' : 'safe';
       for (const k of this.half.links) if (k.section === s && k.line === line) this.path.push(k);
     }
     this.index = 0;
@@ -303,7 +331,10 @@ export class RaceBot {
   private lat(axis: 'x' | 'z'): number { return axis === 'z' ? this.body.position.x : this.body.position.z; }
   /** Lane centre for a link: the ramp's lane, else the narrower deck's centre. */
   private laneCentre(k: RaceLink): number {
-    if (k.via) { const r = this.ramps.get(k.via)!; return (r.lat0 + r.lat1) / 2; }
+    const r = k.via ? this.ramps.get(k.via) : undefined;
+    if (r) return (r.lat0 + r.lat1) / 2;
+    const pad = k.via ? this.pads.find(p => p.id === k.via) : undefined;
+    if (pad) return k.axis === 'z' ? (pad.minX + pad.maxX) / 2 : (pad.minZ + pad.maxZ) / 2;
     const a = this.latSpan(this.decks.get(k.from)!, k.axis), b = this.latSpan(this.decks.get(k.to)!, k.axis);
     const n = a[1] - a[0] <= b[1] - b[0] ? a : b;
     return (n[0] + n[1]) / 2;
@@ -325,7 +356,32 @@ export class RaceBot {
   }
 
   private afterStep(): void {
-    if (this.body.grounded && this.air) this.air = null;
+    const b = this.body;
+    if (b.grounded && this.air) this.air = null;
+    // A launch pad fired: plan the air jump at the top from the pad model.
+    if (b.padFired && b.padFired.kind === 'launch') {
+      const k = this.path[Math.min(this.index, this.path.length - 1)];
+      if (k && k.move === 'pad') {
+        const to = this.decks.get(k.to)!, pad = b.padFired;
+        const padAt = k.axis === 'z' ? (pad.minZ + pad.maxZ) / 2 : (pad.minX + pad.maxX) / 2;
+        const face = Math.abs(this.nearEdge(to, k) - this.along(k.axis)), rise = to.top - pad.top, depth = this.span(to, k.axis)[1] - this.span(to, k.axis)[0];
+        const v = Math.max(0, Math.hypot(b.velocity.x, b.velocity.z) - MOMENTUM.padLaunchPush);
+        const plan = padPlan(v, face, rise, depth);
+        void padAt;
+        this.air = { t: 0, plan: plan ? { airAt: plan.airAt, dashAt: -1 } : { airAt: 0.45, dashAt: -1 }, airDone: false, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k };
+      }
+    }
+  }
+
+  /** A slot of this side across the lane just ahead (or overhead): get low. */
+  private slotAhead(k: RaceLink): boolean {
+    const p = this.body.position, a = this.along(k.axis), l = this.lat(k.axis);
+    for (const sl of this.slots) {
+      if (sl.axis !== k.axis || l < sl.lat0 || l > sl.lat1 || Math.abs(p.y - 1.7 - sl.top) > 0.3) continue;
+      const ahead = k.dir > 0 ? sl.a0 - a : a - sl.a1, behind = k.dir > 0 ? a - sl.a1 : sl.a0 - a;
+      if (ahead < 4.5 && behind < 0.6) return true;
+    }
+    return false;
   }
 
   private think(): void {
@@ -357,7 +413,10 @@ export class RaceBot {
     const lookahead = Math.max(5, speed * (b.sliding ? 1.1 : 0.45));
     const latVel = k.axis === 'z' ? b.velocity.x : b.velocity.z;
     // Damping: aim against the sideways drift so the bot settles on the lane instead of overshooting it.
-    if (!b.grounded && this.air) {
+    if (!b.grounded && this.air && this.air.aimLat !== undefined) {
+      // Drift send: aim straight at the landing point, as the plan assumed.
+      aimAlong = this.air.aimAlong!; aimLat = this.air.aimLat;
+    } else if (!b.grounded && this.air) {
       const airLatVel = this.air.link.axis === 'z' ? b.velocity.x : b.velocity.z;
       aimAlong = this.along(this.air.link.axis) + this.air.link.dir * lookahead;
       aimLat = this.laneCentre(this.air.link) - airLatVel * 0.45;
@@ -402,12 +461,21 @@ export class RaceBot {
     const onFrom = deck?.id === k.from;
     const onRamp = b.rampGrade !== 0;
     input.slideHeld = false;
-    if (fastLink) {
+    if (fastLink && k.move === 'run') {
+      // Flat run-on (the runway to the launch pad): keep the slide going once lined up.
+      input.slideHeld = aligned && speed > MOMENTUM.sprintSpeed + 1;
+    } else if (fastLink && k.move === 'pad') {
+      input.slideHeld = aligned && speed > MOMENTUM.sprintSpeed + 1;
+    } else if (fastLink) {
       if (k.move === 'ramp') {
         // The chute: slide from just before it all the way down (on the crossing, after the turn).
         // Slide only once lined up: a slide barely steers. Hubs are slid only to keep built speed.
-        const laneHalf = k.via ? Math.abs((this.ramps.get(k.via)!.lat1 - this.ramps.get(k.via)!.lat0) / 2) : 3;
-        input.slideHeld = (onRamp && latErr < laneHalf - 0.7) || (aligned && toEdge < 2.5) || (this.profile.slideHubs && latErr < 2 && speed > 14 && from.id !== 'crossing');
+        const chute = k.via ? this.ramps.get(k.via) : undefined;
+        const laneHalf = chute ? Math.abs((chute.lat1 - chute.lat0) / 2) : 3;
+        // A slide barely steers: hold it only while the drift it carries stays inside the chute to the lip.
+        const left = chute ? Math.abs(chute.sB - this.along(k.axis)) + 3 : 0;
+        const drift = Math.abs(this.lat(k.axis) + latVel * left / Math.max(speed, 1) - lane);
+        input.slideHeld = (onRamp && latErr < laneHalf - (b.sliding ? 0.3 : 0.7) && drift < laneHalf - 0.6) || (aligned && toEdge < 2.5) || (this.profile.slideHubs && latErr < 2 && speed > 14 && from.id !== 'crossing');
         // Too slow for a chain send (a missed perfect landing): bail out sideways to the blue line, like a player would.
         const need = this.chainNeed.get(k.from);
         if (need !== undefined && onFrom && !b.sliding && speed < need) this.bail(k.from);
@@ -428,7 +496,8 @@ export class RaceBot {
         else if (toEdge < this.takeoffMargin) this.launch(k, toEdge);
       }
     }
-    // Drops and blue ramps: just run.
+    // Drops and blue ramps: just run. Slots: get low whatever the line.
+    if (this.slotAhead(k)) input.slideHeld = true;
   }
 
   /** Leave the orange line from `deckId` by its recovery hop and take the blue line from there. */
@@ -462,14 +531,28 @@ export class RaceBot {
     const gap = Math.max(0, (this.nearEdge(to, k) - this.farEdge(from, k)) * k.dir);
     const dh = to.top - from.top, depth = this.span(to, k.axis)[1] - this.span(to, k.axis)[0];
     let plan: Plan | null = null;
+    let aimLat: number | undefined, aimAlong: number | undefined;
     if (k.move === 'send') {
       const t = takeoff(hs, b.sliding);
-      plan = planSend(t.v, t.vy, gap, dh, depth, Math.max(0, offset));
-      if (plan && this.profile.timingNoise > 0) {
-        const n = this.gauss() * this.profile.timingNoise;
-        plan = { airAt: plan.airAt >= 0 ? Math.max(0.05, plan.airAt + n) : -1, dashAt: plan.dashAt >= 0 ? Math.max(0.05, plan.dashAt + n) : -1 };
+      if (k.drift !== undefined) {
+        // Drift send: plan in 2D from where the bot actually is, aiming `drift` across from the lane centre.
+        const centre = this.laneCentre(k), [d0, d1] = this.latSpan(to, k.axis), here = this.lat(k.axis);
+        const sgn = k.dir;
+        const rel = (w: number) => (w - here) * (k.axis === 'x' ? 1 : 1);
+        const aim = centre + k.drift;
+        const best = bestDriftPlan(t.v, t.vy, gap, dh, depth, rel(aim), Math.min(rel(d0), rel(d1)), Math.max(rel(d0), rel(d1)), this.profile.turnRate, Math.max(0, offset));
+        plan = best.plan;
+        aimLat = aim; aimAlong = this.nearEdge(to, k) + sgn * depth / 2;
+      } else plan = planSend(t.v, t.vy, gap, dh, depth, Math.max(0, offset));
+      if (plan) {
+        const fumble = this.rand() < this.profile.fumble;
+        const noise = (fumble ? 0.14 : this.profile.timingNoise);
+        if (noise > 0) {
+          const n = this.gauss() * noise;
+          plan = { airAt: plan.airAt >= 0 ? Math.max(0.05, plan.airAt + n) : -1, dashAt: plan.dashAt >= 0 ? Math.max(0.05, plan.dashAt + n) : -1 };
+        }
       }
     }
-    this.air = { t: 0, plan, airDone: false, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k };
+    this.air = { t: 0, plan, airDone: false, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k, aimLat, aimAlong };
   }
 }

@@ -406,3 +406,13 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .race-hud span{font-size:10px;letter-spacing:.16em;color:#dfe8ee}
 .race-count{position:absolute;top:42%;left:50%;transform:translate(-50%,-50%);font:900 128px/1 'Barlow Condensed',sans-serif;color:#fff;text-shadow:0 0 24px rgba(63,208,242,.6),0 4px 18px #000}
 .race-count.small{font-size:34px;letter-spacing:.2em}
+
+/* Race bar cues: bump flash, rival closing, overtakes */
+.race-hud{transition:border-color .15s,box-shadow .15s,background .15s}
+.race-hud[data-cue="bump"]{border-color:#fff;background:rgba(255,61,110,.55);box-shadow:0 0 28px rgba(255,61,110,.7)}
+.race-hud[data-cue="close"]{border-color:#ffd166;box-shadow:0 0 18px rgba(255,209,102,.45)}
+.race-hud[data-cue="close"] span{color:#ffd166}
+.race-hud[data-cue="overtaken"]{border-color:#ff3d6e;box-shadow:0 0 22px rgba(255,61,110,.55)}
+.race-hud[data-cue="overtaken"] span{color:#ff3d6e}
+.race-hud[data-cue="lead"]{border-color:#3fd0f2;box-shadow:0 0 22px rgba(63,208,242,.55)}
+.race-hud[data-cue="lead"] span{color:#3fd0f2}

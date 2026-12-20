@@ -1,3 +1,4 @@
+import type { SpeedPad } from '../MoveCollide';
 import * as THREE from 'three';
 import type { RampSurface } from '../Momentum';
 import { buildGauntletCourse, type GauntletCourse } from './GauntletCourse';
@@ -27,6 +28,10 @@ export interface GauntletHost {
   placePlayer(position: THREE.Vector3, yaw: number): void;
   /** Leave the ground with this velocity (pads). Refreshes the air jump. */
   launch(vx: number, vy: number, vz: number): void;
+  /** Race pads the controller applies (optional: the Gauntlet has none). */
+  readonly pads?: SpeedPad[];
+  /** Desktop camera shake (bumps); ignored in VR and with reduced motion. */
+  shake?(amount: number): void;
   note(text: string): void;
   sound(freq: number, duration: number, type: OscillatorType, volume: number): void;
   showResult(result: GauntletResult): void;

@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import type { GauntletAbilityState, GauntletHost, GauntletHudText } from '../duel/GauntletRun';
 import { GauntletFx, getGauntletEnvironment, makeLabel, tickFxClock } from '../duel/GauntletVisuals';
-import { buildRaceCourse, RACE_LAYOUT, type RaceCourse, type RaceGate, type RaceHalf } from './RaceCourse';
+import { buildRaceCourse, RACE_BUMP_RADIUS, RACE_LAYOUT, type RaceCourse, type RaceGate, type RaceHalf } from './RaceCourse';
 import { RaceBot, type BotDifficulty } from './RaceBot';
 
 /**
  * Showdown race runtime (Phase 1: The Run). The player runs side A, the bot side B.
- * Countdown, gates and void respawns for both runners, bumping, finish order and
- * lead time. main.ts owns the player's controller and passes a GauntletHost.
+ * Countdown, gates and void respawns for both runners, bumping (with clear feedback),
+ * overtake / closing cues, and the finish: the arena catches the player, then the
+ * result shows finish order and lead time. If the rival is still running, its time
+ * comes from fast-forwarding its own physics to the line. main.ts owns the player's controller and passes a GauntletHost.
  * Nothing here allocates per frame.
  */
 export interface RaceRunner { gates: number; finished: boolean; time: number; respawns: number; progress: number; readonly previous: THREE.Vector3 }
@@ -34,10 +36,25 @@ export interface RaceRun {
   bumps: number;
   /** Relative rival position last frame (swept contact test) and a short re-bump cooldown. */
   bumpPrevX: number; bumpPrevZ: number; bumpPrevOk: boolean; bumpCooldown: number;
+  /** Seconds left of the rival's bump flash, and the shove direction for its lean. */
+  rivalFlash: number; shoveX: number; shoveZ: number;
+  /** HUD cue for the race bar and how long it stays lit. */
+  cue: RaceCue; cueTime: number;
+  /** Who led last frame (for overtakes) and whether the rival was within CLOSE_GAP. */
+  playerLed: boolean; close: boolean;
+  /** Seconds since the player crossed the line (the arena catches them, then the result shows). */
+  sinceFinish: number;
+  /** The rival's time was fast-forwarded (its own physics) after the player finished. */
+  rivalProjected: boolean;
 }
+export type RaceCue = '' | 'bump' | 'close' | 'overtaken' | 'lead';
 
 const COUNTDOWN = 3, RESPAWN_FREEZE = 1.0, RACE_TIMEOUT = 60, RACE_FOG = 0.0045, LIGHT_SCALE = 0.55;
-const BUMP_RADIUS = 0.9, BUMP_PUSH = 3.5;
+const BUMP_RADIUS = RACE_BUMP_RADIUS, BUMP_PUSH = 3.5, AIR_BUMP_PUSH = 1.5;
+/** Cues: overtakes need a 2 m swing; "closing" lights within 10 m and resets past 14 m. */
+const OVERTAKE_GAP = 2, CLOSE_GAP = 10, CLOSE_RESET = 14;
+/** After the line: brake in the arena for this long, then show the result. */
+const FINISH_HOLD = 1.4;
 const CONTROLS_HINT = 'Shift sprint · E or right click slide · Space jump · C dash · Slide or jump right before landing for a perfect landing.';
 const DIFFICULTY_NAME: Record<BotDifficulty, string> = { easy: 'EASY', normal: 'NORMAL', hard: 'HARD' };
 
@@ -47,6 +64,8 @@ const rivalMaterial = {
   visor: new THREE.MeshBasicMaterial({ color: 0xffd6e0 }),
   halo: new THREE.MeshBasicMaterial({ color: 0xff3d6e }),
 };
+
+const RIVAL_EMISSIVE = 0x5a0f22, RIVAL_FLASH = 0xffb3c6;
 
 function runner(p: THREE.Vector3): RaceRunner { return { gates: 0, finished: false, time: 0, respawns: 0, progress: 0, previous: p.clone() }; }
 
@@ -58,7 +77,8 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
   const A = course.layout.halves.A, B = course.layout.halves.B;
   const start = new THREE.Vector3(A.start.x, A.start.top + 1.72, A.start.z);
   host.placePlayer(start, A.start.yaw);
-  const bot = new RaceBot(course.layout, B, difficulty, course.colliders, course.ramps, Math.floor(Math.random() * 1e6) + 1);
+  if (host.pads) for (const p of course.pads) host.pads.push(p);
+  const bot = new RaceBot(course.layout, B, difficulty, course.colliders, course.ramps, course.pads, Math.floor(Math.random() * 1e6) + 1);
   // Rival runner: crimson capsule, visor, halo, name tag.
   const rivalMesh = new THREE.Group();
   const rivalBody = new THREE.Mesh(rivalGeometry.body, rivalMaterial.body);
@@ -77,6 +97,7 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
     sinceFirst: 0, resultShown: false, rivalMesh, rivalBody,
     fx: new GauntletFx(host.scene),
     previousFog: 0, dimmedLights: [], previousEnvironment: host.scene.environment, disposables, lastBeep: 4, bumps: 0, bumpPrevX: 0, bumpPrevZ: 0, bumpPrevOk: false, bumpCooldown: 0,
+    rivalFlash: 0, shoveX: 0, shoveZ: 0, cue: '', cueTime: 0, playerLed: true, close: false, sinceFinish: 0, rivalProjected: false,
   };
   host.scene.environment = getGauntletEnvironment(host.renderer);
   if (host.scene.fog instanceof THREE.FogExp2) { run.previousFog = host.scene.fog.density; host.scene.fog.density = RACE_FOG; }
@@ -92,6 +113,8 @@ export function disposeRaceRun(run: RaceRun, host: GauntletHost): void {
   for (let i = host.colliders.length - 1; i >= 0; i--) if (owned.has(host.colliders[i])) host.colliders.splice(i, 1);
   const ownedRamps = new Set(run.course.ramps);
   for (let i = host.ramps.length - 1; i >= 0; i--) if (ownedRamps.has(host.ramps[i])) host.ramps.splice(i, 1);
+  if (host.pads) { const ownedPads = new Set(run.course.pads); for (let i = host.pads.length - 1; i >= 0; i--) if (ownedPads.has(host.pads[i])) host.pads.splice(i, 1); }
+  rivalMaterial.body.emissive.setHex(RIVAL_EMISSIVE);
   host.scene.remove(run.rivalMesh);
   for (const d of run.disposables) d.dispose();
   if (host.scene.fog instanceof THREE.FogExp2 && run.previousFog > 0) host.scene.fog.density = run.previousFog;
@@ -104,7 +127,13 @@ export function disposeRaceRun(run: RaceRun, host: GauntletHost): void {
 function syncRival(run: RaceRun): void {
   const b = run.bot.body;
   run.rivalMesh.position.set(b.position.x, b.position.y - 0.9, b.position.z);
-  run.rivalMesh.rotation.y = b.yaw;
+  run.rivalMesh.rotation.set(0, b.yaw, 0);
+  // Bump: the rival flashes and lurches away from the hit for a moment.
+  if (run.rivalFlash > 0) {
+    const k = run.rivalFlash / 0.35;
+    run.rivalMesh.position.x += run.shoveX * 0.35 * k; run.rivalMesh.position.z += run.shoveZ * 0.35 * k;
+    run.rivalMesh.rotation.x = run.shoveZ * 0.5 * k; run.rivalMesh.rotation.z = -run.shoveX * 0.5 * k;
+  }
   run.rivalBody.scale.y = b.sliding ? 0.6 : 1;
   run.rivalBody.position.y = b.sliding ? -0.3 : 0;
 }
@@ -182,22 +211,76 @@ function bump(run: RaceRun, host: GauntletHost, dt: number): void {
   if (closest >= BUMP_RADIUS || closest < 1e-4) return;
   const nx = cx / closest, nz = cz / closest;
   run.bumpCooldown = 0.35;
-  // Equal masses: swap the velocity components along the contact normal, plus a shove apart.
   const vp = pv.x * nx + pv.z * nz, vb = bv.x * nx + bv.z * nz;
   const closing = vp - vb;
-  if (closing > 0) {
-    pv.x += (vb - vp) * nx; pv.z += (vb - vp) * nz;
-    bv.x += (vp - vb) * nx; bv.z += (vp - vb) * nz;
+  const air = !host.isGrounded() || !b.grounded;
+  if (air) {
+    // Mid-air (the X): a glancing clip, not a velocity swap that would throw both runners off the course.
+    pv.x -= nx * AIR_BUMP_PUSH; pv.z -= nz * AIR_BUMP_PUSH; bv.x += nx * AIR_BUMP_PUSH; bv.z += nz * AIR_BUMP_PUSH;
+  } else {
+    // Equal masses: swap the velocity components along the contact normal, plus a shove apart.
+    if (closing > 0) {
+      pv.x += (vb - vp) * nx; pv.z += (vb - vp) * nz;
+      bv.x += (vp - vb) * nx; bv.z += (vp - vb) * nz;
+    }
+    pv.x -= nx * BUMP_PUSH * 0.5; pv.z -= nz * BUMP_PUSH * 0.5;
+    bv.x += nx * BUMP_PUSH * 0.5; bv.z += nz * BUMP_PUSH * 0.5;
   }
-  pv.x -= nx * BUMP_PUSH * 0.5; pv.z -= nz * BUMP_PUSH * 0.5;
-  bv.x += nx * BUMP_PUSH * 0.5; bv.z += nz * BUMP_PUSH * 0.5;
   if (dist < BUMP_RADIUS) {
     const push = (BUMP_RADIUS - dist) / 2 + 0.01;
     p.x -= nx * push; p.z -= nz * push; b.position.x += nx * push; b.position.z += nz * push;
   }
   run.bumps++;
-  host.sound(140, .12, 'square', .05);
-  if (closing > 4) host.note('BUMP // ' + Math.round(closing) + ' M/S');
+  // Make it unmistakable: a two-part hit sound, a camera shake, the rival lurching and flashing, a note, a HUD flash.
+  const hard = Math.min(1, 0.35 + Math.abs(closing) / 14);
+  host.sound(70, .22, 'sine', .11); host.sound(190, .09, 'square', .06);
+  host.shake?.(0.55 + hard * 0.6);
+  run.rivalFlash = 0.35; run.shoveX = nx; run.shoveZ = nz;
+  rivalMaterial.body.emissive.setHex(RIVAL_FLASH);
+  // n points from the player to the rival: the player drives in at vp, the rival at -vb.
+  const playerFaster = vp > -vb;
+  host.note(air ? 'MID-AIR CLIP // RIVAL' : (playerFaster ? 'YOU SHOVED THE RIVAL' : 'BUMPED BY THE RIVAL') + ' // ' + Math.round(Math.abs(closing)) + ' M/S');
+  setCue(run, 'bump');
+}
+
+function setCue(run: RaceRun, cue: RaceCue): void { run.cue = cue; run.cueTime = cue === 'bump' ? 0.5 : 1.6; }
+
+/** Overtakes and the rival closing within CLOSE_GAP: sound + note + race-bar cue. */
+function rivalCues(run: RaceRun, host: GauntletHost): void {
+  if (run.player.finished || run.rival.finished) return;
+  const gap = (run.player.progress - run.rival.progress) * ROUTE_LENGTH;
+  if (run.playerLed && gap < -OVERTAKE_GAP) {
+    run.playerLed = false; setCue(run, 'overtaken');
+    host.sound(520, .1, 'square', .05); host.sound(330, .2, 'square', .05);
+    host.note('RIVAL OVERTAKES // ' + Math.round(-gap) + ' M AHEAD');
+  } else if (!run.playerLed && gap > OVERTAKE_GAP) {
+    run.playerLed = true; setCue(run, 'lead');
+    host.sound(660, .1, 'sine', .06); host.sound(990, .18, 'sine', .06);
+    host.note('YOU TAKE THE LEAD');
+  }
+  const abs = Math.abs(gap);
+  if (!run.close && abs < CLOSE_GAP && run.time > 2) {
+    run.close = true;
+    if (run.cue === '' || run.cue === 'close') setCue(run, 'close');
+    host.sound(880, .07, 'triangle', .05);
+    host.note(gap > 0 ? 'RIVAL CLOSING // ' + Math.round(abs) + ' M BEHIND' : 'RIVAL WITHIN ' + Math.max(1, Math.round(abs)) + ' M // CATCH THEM');
+  } else if (run.close && abs > CLOSE_RESET) run.close = false;
+}
+
+/** The rival's own physics, run ahead to the line (after the player finished). */
+function fastForwardRival(run: RaceRun, host: GauntletHost): void {
+  const B = run.course.layout.halves.B, step = 1 / 60;
+  for (let i = 0; i < RACE_TIMEOUT * 60 && !run.rival.finished; i++) {
+    run.time += step;
+    run.bot.update(step);
+    const bp = run.bot.body.position;
+    if (bp.y < B.sections[Math.min(run.rival.gates, B.sections.length - 1)].voidY) {
+      run.rival.respawns++; run.bot.respawnAt(run.rival.gates); run.bot.frozen = RESPAWN_FREEZE; run.rival.previous.copy(bp);
+    }
+    advanceRunner(run, run.rival, B, bp, false, host);
+  }
+  run.rivalProjected = run.rival.finished;
+  if (run.rival.finished) run.rival.progress = 1;
 }
 
 export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): void {
@@ -219,7 +302,7 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
     if (run.countdown <= 0) {
       run.state = 'racing'; run.time = 0;
       run.player.previous.copy(pos); run.rival.previous.copy(run.bot.body.position);
-      run.bot.frozen = run.bot.profile.reaction;
+      run.bot.frozen = run.bot.reaction;
       host.sound(880, .25, 'sine', .08); host.note('GO // RACE TO THE ARENA');
     }
     syncRival(run);
@@ -228,6 +311,8 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
   if (run.state === 'done') { syncRival(run); return; }
 
   run.time += dt;
+  if (run.rivalFlash > 0) { run.rivalFlash = Math.max(0, run.rivalFlash - dt); if (run.rivalFlash === 0) rivalMaterial.body.emissive.setHex(RIVAL_EMISSIVE); }
+  if (run.cueTime > 0) { run.cueTime -= dt; if (run.cueTime <= 0) run.cue = ''; }
   // Rival: physics + brain, void respawn, gates.
   if (!run.rival.finished) run.bot.update(dt);
   const bp = run.bot.body.position;
@@ -250,15 +335,23 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
     host.sound(72, .28, 'sawtooth', .035);
   }
   advanceRunner(run, run.player, A, pos, true, host);
-  bump(run, host, dt);
+  if (!run.player.finished) bump(run, host, dt);
   run.player.progress = run.player.finished ? 1 : progressOf(A, pos, ROUTE_LENGTH);
   run.rival.progress = run.rival.finished ? 1 : progressOf(B, bp, ROUTE_LENGTH);
+  rivalCues(run, host);
   syncRival(run);
 
+  // The arena catches the player: brake hard after the line (its walls stop anything left).
+  if (run.player.finished) {
+    run.sinceFinish += dt;
+    const k = Math.exp(-(host.isGrounded() ? 3.2 : 0.8) * dt);
+    host.velocity.x *= k; host.velocity.z *= k;
+  }
   if (run.player.finished || run.rival.finished) run.sinceFirst += dt;
-  const bothDone = run.player.finished && run.rival.finished;
-  if (!run.resultShown && (bothDone || run.sinceFirst > RACE_TIMEOUT)) {
+  if (!run.resultShown && ((run.player.finished && run.sinceFinish >= FINISH_HOLD) || run.sinceFirst > RACE_TIMEOUT)) {
+    if (run.player.finished && !run.rival.finished) fastForwardRival(run, host);
     run.resultShown = true; run.state = 'done';
+    syncRival(run);
     host.showResult(raceResult(run));
   }
 }
@@ -283,20 +376,23 @@ function raceResult(run: RaceRun) {
     title: first ? 'YOU WIN THE RUN.' : 'RIVAL WINS THE RUN.',
     time: fmt(o.playerTime),
     best: fmt(o.rivalTime),
-    copy: (first ? 'You reached the arena ' : 'Your rival reached the arena ') + o.lead.toFixed(2) + ' s ahead. Lead time ' + o.lead.toFixed(2) + ' s → ' + setup.toFixed(1) + ' s of setup time (Phase 4, max 10 s).' + (run.bumps ? ' Bumps: ' + run.bumps + '.' : ''),
+    copy: (first ? 'You reached the arena ' : 'Your rival reached the arena ') + o.lead.toFixed(2) + ' s ahead. Lead time ' + o.lead.toFixed(2) + ' s → ' + setup.toFixed(1) + ' s of setup time (Phase 4, max 10 s).' + (run.rivalProjected ? ' Rival time: its run, played out to the line.' : '') + (run.bumps ? ' Bumps: ' + run.bumps + '.' : ''),
     splitsHtml: rows,
   };
 }
 
 /** Race bar (place, both runners on one track, gap) and the big countdown, written into one reused object. */
-export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string }
+export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string; cue: RaceCue }
 export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
-  out.you = run.player.progress; out.rival = run.rival.progress;
+  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue;
   out.count = run.state === 'ready' ? 'CLICK TO START' : run.state === 'countdown' ? String(Math.max(1, Math.ceil(run.countdown))) : run.state === 'racing' && run.time < 0.8 ? 'GO' : '';
   const p = run.player, r = run.rival;
   out.place = p.finished ? (r.finished && r.time < p.time ? '2ND' : '1ST') : r.finished ? '2ND' : p.progress >= r.progress ? '1ST' : '2ND';
   if (run.state !== 'racing' && run.state !== 'done') { out.meta = 'RIVAL · ' + DIFFICULTY_NAME[run.difficulty]; return out; }
-  if (p.finished && !r.finished) out.meta = 'IN THE ARENA · ' + (run.time - p.time).toFixed(1) + 's LEAD';
+  if (run.cue === 'overtaken') out.meta = 'RIVAL OVERTAKES';
+  else if (run.cue === 'lead') out.meta = 'YOU TAKE THE LEAD';
+  else if (run.cue === 'bump') out.meta = 'BUMP';
+  else if (p.finished && !r.finished) out.meta = 'IN THE ARENA · ' + (run.time - p.time).toFixed(1) + 's LEAD';
   else if (r.finished && !p.finished) out.meta = 'RIVAL IN THE ARENA · ' + (run.time - r.time).toFixed(1) + 's BEHIND';
   else { const gap = (p.progress - r.progress) * ROUTE_LENGTH; out.meta = Math.abs(gap) < 3 ? 'NECK AND NECK' : Math.round(Math.abs(gap)) + ' M ' + (gap > 0 ? 'AHEAD' : 'BEHIND'); }
   return out;

@@ -59,6 +59,11 @@ export const MOMENTUM = {
   dashGlideTime: 0.22,
   dashGlideGravity: 0.3,
   dashCooldown: 1.0,
+  /** Boost pad (race): adds this much speed, with the same diminishing returns as other skill gains. */
+  padBoost: 6,
+  /** Launch pad (race): vertical speed, plus a push along the pad's direction (m/s). */
+  padLaunchVy: 16,
+  padLaunchPush: 3,
 } as const;
 
 /** Speed stages for the meter: [name, minimum m/s]. The top stage is FLOWSTATE (2x sprint). */

@@ -7,6 +7,7 @@ import { formatCareerDistance, getDailySeed, loadCareer, recordLegacyRun, update
 import { generateIndustrialExpedition, type IndustrialExpedition, type IndustrialRoom, type IndustrialShard } from './expedition';
 import { ECHO_MAX_SAMPLES, ECHO_SAMPLE_INTERVAL, loadEcho, sampleEcho, saveEcho, type EchoRecording, type EchoSample } from './echo';
 import { getTrialMedal, loadTrialBest, loadTrialSplits, saveTrialSplits, saveTrialTime, TRIAL_CHECKPOINTS, TRIAL_FINISH_Z } from './trials';
+import { applyPad, bodyHits, moveWithCollision, padUnder, standBlocked, type MoveResult, type MoverState, type SpeedPad } from './game/MoveCollide';
 import { disposeRaceRun, raceBar, raceHud, raceSection, startRaceRun, updateRaceRun, type RaceBarState, type RaceRun } from './game/race/RaceRun';
 import { BOT_DIFFICULTIES, type BotDifficulty } from './game/race/RaceBot';
 import { disposeGauntletRun, gauntletDashFx, gauntletPerfectFx, gauntletHud, gauntletSectionIndex, startGauntletRun, updateGauntletRun, type GauntletAbilityState, type GauntletHost, type GauntletHudText, type GauntletResult, type GauntletRun } from './game/duel/GauntletRun';
@@ -130,7 +131,10 @@ const slideMode=()=>mode==='training'||mode==='trial';
 let rampAxisX=false;
 // Showdown (Phase 1: The Run): race a bot on the mirrored course. raceRun marks the race inside the trial mode.
 let race:RaceRun|null=null,raceRun=false;
-const raceBarState:RaceBarState={place:'',you:0,rival:0,count:'',meta:''};
+// Race pads and the shared movement collision (src/game/MoveCollide.ts), used while gauntletRun.
+const racePads:SpeedPad[]=[];let lastPadId='',shakeAmp=0;
+const moverState:MoverState={grounded:false,coyote:0,sliding:false},moveResult:MoveResult={stepped:false,airStep:false,blocked:false,headOn:false};
+const raceBarState:RaceBarState={place:'',you:0,rival:0,count:'',meta:'',cue:''};
 const SHOWDOWN_DIFFICULTY_KEY='flowstate-showdown-difficulty-v1';
 let showdownDifficulty:BotDifficulty=(()=>{const d=localStorage.getItem(SHOWDOWN_DIFFICULTY_KEY) as BotDifficulty|null;return d&&BOT_DIFFICULTIES.includes(d)?d:'normal';})();
 let sprintOn=true,vrSlide=false,vrSprintPrev=false;
@@ -762,7 +766,7 @@ function refreshFastHud(){const speed=Math.hypot(velocity.x,velocity.z);$('#spee
  const shown=Math.round(speed);if(shown!==shownSpeed){shownSpeed=shown;$('#speed-fill').style.transform='scaleX('+Math.min(1,speed/(SPEED_STAGES[SPEED_STAGES.length-1].min*1.4)).toFixed(3)+')';$('#sprint-state').textContent=(sprintOn?'SPRINT ON':'SPRINT OFF')+' · '+(renderer.xr.isPresenting?'L-STICK':'SHIFT');}if(!(mode==='trial'&&gauntletRun))$('#ability').textContent=mode==='expedition'?'CLIMB TO THE CYAN CORE':'COMBAT READY';}
 function updateObjective(){
  const alive=enemies.filter(e=>e.alive).length,total=enemies.length,cleared=total-alive;
- if(mode==='trial'&&gauntletRun&&(gauntlet||race)){gauntletAbility.dashCooldown=airDashCooldown;gauntletAbility.energy=ability;gauntletAbility.vr=renderer.xr.isPresenting;const text=race?raceHud(race,Math.hypot(velocity.x,velocity.z),gauntletAbility,gauntletHudText):gauntletHud(gauntlet!,Math.hypot(velocity.x,velocity.z),position.z,gauntletAbility,gauntletHudText);stage=race?raceSection(race)+1:gauntletSectionIndex(gauntlet!,position.z)+1;if(race){const bar=raceBar(race,raceBarState);$('#race-place').textContent=bar.place;$('#race-place').classList.toggle('behind',bar.place==='2ND');$('#race-you').style.left=(bar.you*100).toFixed(1)+'%';$('#race-rival').style.left=(bar.rival*100).toFixed(1)+'%';$('#race-meta').textContent=bar.meta;const count=$('#race-count');count.textContent=bar.count;count.classList.toggle('hidden',!bar.count);count.classList.toggle('small',bar.count.length>3);}$('#objective-title').textContent=text.title;$('#objective-copy').textContent=text.copy;$('#ability').textContent=text.ability;
+ if(mode==='trial'&&gauntletRun&&(gauntlet||race)){gauntletAbility.dashCooldown=airDashCooldown;gauntletAbility.energy=ability;gauntletAbility.vr=renderer.xr.isPresenting;const text=race?raceHud(race,Math.hypot(velocity.x,velocity.z),gauntletAbility,gauntletHudText):gauntletHud(gauntlet!,Math.hypot(velocity.x,velocity.z),position.z,gauntletAbility,gauntletHudText);stage=race?raceSection(race)+1:gauntletSectionIndex(gauntlet!,position.z)+1;if(race){const bar=raceBar(race,raceBarState);$('#race-place').textContent=bar.place;$('#race-place').classList.toggle('behind',bar.place==='2ND');$('#race-you').style.left=(bar.you*100).toFixed(1)+'%';$('#race-rival').style.left=(bar.rival*100).toFixed(1)+'%';$('#race-meta').textContent=bar.meta;const rh=$('#race-hud');if(rh.dataset.cue!==bar.cue)rh.dataset.cue=bar.cue;const count=$('#race-count');count.textContent=bar.count;count.classList.toggle('hidden',!bar.count);count.classList.toggle('small',bar.count.length>3);}$('#objective-title').textContent=text.title;$('#objective-copy').textContent=text.copy;$('#ability').textContent=text.ability;
   // Next-gate compass reuses the expedition tracker widget: arrow, distance, section hint.
   camera.getWorldDirection(hudViewDir);const heading=Math.atan2(-hudViewDir.x,-hudViewDir.z),dx=text.targetX-position.x,dz=text.targetZ-position.z;let relative=Math.atan2(dx,-dz)-heading;while(relative>Math.PI)relative-=Math.PI*2;while(relative< -Math.PI)relative+=Math.PI*2;
   const tracker=$('#extract-tracker');tracker.classList.remove('hidden','extract-near','extracting');tracker.querySelector('.extract-kicker')!.textContent=text.targetLabel;$('#extract-arrow').style.transform='rotate('+relative+'rad)';$('#extract-distance').textContent=Math.round(Math.hypot(dx,dz))+' M';$('#extract-instruction').textContent=text.hint;$('#extract-progress').style.width='0%';$('#extract-tutorial').classList.add('hidden');return;}
@@ -794,6 +798,8 @@ const gauntletHost:GauntletHost={
   // In VR the headset owns view yaw: rotate the rig so the player faces the course.
   if(renderer.xr.isPresenting){const e=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ');playerRig.rotation.y=facing-e.y;}},
  launch(vx,vy,vz){velocity.set(vx,vy,vz);grounded=false;coyote=0;airJumps=1;sliding=false;grapple=null;},
+ get pads(){return racePads;},
+ shake(a){if(!renderer.xr.isPresenting)shakeAmp=Math.max(shakeAmp,a);},
  note,sound,
  showResult(r){$('#trial-medal').textContent=r.title;$('#trial-time').textContent=r.time;$('#trial-best').textContent=r.best;$('#trial-result-copy').textContent=r.copy;$('#trial-splits').innerHTML=r.splitsHtml;ui('trial-result');sound(880,.28,'sine',.07);},
 };
@@ -826,7 +832,7 @@ function startShowdown(){
  colliders.length=0;
  race=startRaceRun(raceHost,showdownDifficulty);$('#race-hud').classList.remove('hidden');
  inrunControls.innerHTML=GAUNTLET_CONTROLS;viewModel.visible=false;$('#hud').classList.add('gauntlet');
- mode='trial';gauntletRun=true;raceRun=true;ui('trial');note('SHOWDOWN // RACE YOUR RIVAL TO THE ARENA · CYAN IS YOURS · CRIMSON IS THEIRS');updateObjective();
+ $('#trial-route').textContent='THE RUN';mode='trial';gauntletRun=true;raceRun=true;ui('trial');note('SHOWDOWN // RACE YOUR RIVAL TO THE ARENA · CYAN IS YOURS · CRIMSON IS THEIRS');updateObjective();
 }
 function setShowdownDifficulty(d:BotDifficulty){showdownDifficulty=d;try{localStorage.setItem(SHOWDOWN_DIFFICULTY_KEY,d);}catch{/* storage blocked */}document.querySelectorAll<HTMLButtonElement>('[data-difficulty]').forEach(b=>b.classList.toggle('active',b.dataset.difficulty===d));}
 function updateTrial(dt:number){if(gauntletRun){if(race)updateRaceRun(race,raceHost,dt);else if(gauntlet)updateGauntletRun(gauntlet,gauntletHost,dt);return;}
@@ -975,7 +981,7 @@ function updateEnemies(dt:number){
    e.root.lookAt(position.x,p.y+.5,position.z);if(e.healthBar.visible)e.healthBar.lookAt(camera.position);
  }
 }
-function collides(p:THREE.Vector3){const r=.34,minY=p.y-1.66,maxY=p.y-.08,minX=p.x-r,maxX=p.x+r,minZ=p.z-r,maxZ=p.z+r;return colliders.some(c=>c.max.y>minY&&c.min.y<maxY&&c.max.x>minX&&c.min.x<maxX&&c.max.z>minZ&&c.min.z<maxZ);}
+function collides(p:THREE.Vector3){if(gauntletRun)return bodyHits(colliders,p.x,p.y,p.z,sliding);const r=.34,minY=p.y-1.66,maxY=p.y-.08,minX=p.x-r,maxX=p.x+r,minZ=p.z-r,maxZ=p.z+r;return colliders.some(c=>c.max.y>minY&&c.min.y<maxY&&c.max.x>minX&&c.min.x<maxX&&c.max.z>minZ&&c.min.z<maxZ);}
 function depenetratePlayer():boolean{
  const radius=.34,skin=.025;
  for(let iteration=0;iteration<12;iteration++){
@@ -1005,7 +1011,10 @@ function movePlayer(dt:number){
  if(freshPress){freshPress=false;pressAge=0;if(landGrace>0&&!landAwarded)perfectLanding(true);}
  // Slide (hold E or the right mouse button) is the speed tool: it starts on the ground and lasts while held.
  if(slideHeld&&grounded&&!sliding&&hs>MOMENTUM.slideStartSpeed&&slideCooldown<=0){sliding=true;slideTime=0;const k=slideEntrySpeed(hs,runMax)/hs;velocity.x*=k;velocity.z*=k;sound(105,.11,'triangle',.035);}
- if(sliding){slideTime+=dt;if(!slideHeld||hs<MOMENTUM.slideEndSpeed||(!grounded&&coyote<=0)){sliding=false;slideCooldown=.2;}}
+ if(sliding){slideTime+=dt;if(!slideHeld||hs<MOMENTUM.slideEndSpeed||(!grounded&&coyote<=0)){
+   // Under a slot you cannot stand up: the slide goes on, at a crawl at least.
+   if(gauntletRun&&grounded&&standBlocked(colliders,position)){if(hs<MOMENTUM.slideEndSpeed+.5){const k=(MOMENTUM.slideEndSpeed+.5)/Math.max(hs,.01);if(hs>.01){velocity.x*=k;velocity.z*=k;}else{velocity.x=forward.x*(MOMENTUM.slideEndSpeed+.5);velocity.z=forward.z*(MOMENTUM.slideEndSpeed+.5);}}}
+   else{sliding=false;slideCooldown=.2;}}}
  if(slideCooldown>0)slideCooldown=Math.max(0,slideCooldown-dt);
  const accel=grounded?(sliding?4.2:sprint?21:18):FEEL.airStrafeAcceleration*(career.unlockedModules.includes('air-control')?1.1:1);
  const speedBeforeInput=Math.hypot(velocity.x,velocity.z);
@@ -1043,7 +1052,8 @@ function movePlayer(dt:number){
  }
  const stepCount=Math.min(96,Math.max(1,Math.ceil(Math.max(Math.abs(velocity.x*dt),Math.abs(velocity.z*dt))/.12)));
  const stepX=velocity.x*dt/stepCount,stepZ=velocity.z*dt/stepCount;
- for(let step=0;step<stepCount;step++){
+ if(gauntletRun){moverState.grounded=grounded;moverState.coyote=coyote;moverState.sliding=sliding;moveWithCollision(colliders,position,velocity,dt,moverState,moveResult);sliding=moverState.sliding;}
+ else for(let step=0;step<stepCount;step++){
    collisionProbe.set(position.x+stepX,position.y,position.z);
    if(!collides(collisionProbe))position.x+=stepX;else{velocity.x=0;sliding=false;}
    collisionProbe.set(position.x,position.y,position.z+stepZ);
@@ -1071,6 +1081,8 @@ function movePlayer(dt:number){
  else if(y<=1.7&&!gauntletRun){position.y=1.7;landed=!grounded;velocity.y=0;grounded=true;coyote=FEEL.coyoteTime;airJumps=1;}
  else{position.y=y;grounded=false;coyote=Math.max(0,coyote-dt);}
  if(!grounded&&wasGrounded)fallStartY=position.y;
+ // Race pads: boost (speed) or launch (up). Once per visit.
+ if(gauntletRun&&racePads.length){const pad=padUnder(racePads,position,grounded);if(pad&&pad.id!==lastPadId){applyPad(pad,velocity);if(pad.kind==='launch'){grounded=false;coyote=0;airJumps=1;sliding=false;sound(440,.16,'sine',.055);note('LAUNCH // AIR JUMP AT THE TOP');}else{sound(620,.12,'sawtooth',.04);note('BOOST // +'+Math.round(MOMENTUM.padBoost)+' M/S');}}lastPadId=pad?pad.id:'';}
  if(landed&&wasGrounded===false&&airTime>=MOMENTUM.perfectMinAirTime){if(pressAge<=MOMENTUM.perfectWindowBefore)perfectLanding(false);else{const s=Math.hypot(velocity.x,velocity.z),k=s>.01?normalLandingSpeed(s)/s:1;landSpeedPre=s;velocity.x*=k;velocity.z*=k;landGrace=MOMENTUM.perfectWindowAfter;landAwarded=false;}}
  if(landed&&wasGrounded===false){landingKick=Math.min(.16,fallSpeed*.009);sound(95,.055,'triangle',.018);const landingSpeed=Math.hypot(velocity.x,velocity.z),landingHeight=position.y-1.7;const drop=fallStartY-position.y;if(mode==='expedition'&&landingSpeed>=8.5){const label=airDashStyleTime>0?'DASH LANDING':slideJumpCarry>0?'SLIDE TRANSFER':landingHeight>1?'ELEVATED LANDING':'CLEAN LANDING';registerFlowTrick(label,Math.round(45+landingSpeed*7+Math.max(0,landingHeight)*8));}if(mode==='expedition'&&drop>3.2){const impact=Math.min(85,Math.round((drop-3.2)*12));hurt(impact);note('HARD LANDING // -'+impact+' HP');}}
  wasGrounded=grounded;
@@ -1089,9 +1101,10 @@ function movePlayer(dt:number){
  const lateral=velocity.dot(right);const targetRoll=clamp(-lateral*.009+(sliding?FEEL.slideCameraTilt:0),-.18,.18);
  const reduced=($('#motion') as HTMLInputElement).checked;const roll=THREE.MathUtils.damp(camera.rotation.z,reduced?0:targetRoll,7,dt);
  const bob=!reduced&&grounded?Math.sin(walkPhase*2)*Math.min(.055,speed*.002):0;
- const crouch=sliding?-.28:0;
+ const crouch=sliding?(gauntletRun?-.52:-.28):0;
+ if(shakeAmp>0)shakeAmp=Math.max(0,shakeAmp-dt*2.2);const shake=!reduced&&shakeAmp>0?shakeAmp*shakeAmp:0;
  playerRig.position.set(position.x,position.y-1.7,position.z);
- if(!renderer.xr.isPresenting){camera.position.set(0,1.7+crouch+bob+landingKick,0);camera.rotation.set(pitch,yaw,roll,'YXZ');}
+ if(!renderer.xr.isPresenting){camera.position.set(shake?(Math.random()-.5)*shake*.5:0,1.7+crouch+bob+landingKick+(shake?(Math.random()-.5)*shake*.4:0),0);camera.rotation.set(pitch+(shake?(Math.random()-.5)*shake*.05:0),yaw,roll,'YXZ');}
  const targetFov=clamp(baseFov+(reduced?0:speed*FEEL.speedFovScale+(sprint&&grounded?1:0)+(grapple?2:0)+(airDashCarry>0?10*airDashCarry/FEEL.airDashCarryTime:0)+STAGE_FOV[speedStageNow]),75,112);
  camera.fov=THREE.MathUtils.damp(camera.fov,targetFov,5,dt);camera.updateProjectionMatrix();
  if(!renderer.xr.isPresenting)viewModel.position.y=THREE.MathUtils.damp(viewModel.position.y,-.3+(sliding?-.1:0)+Math.sin(walkPhase*2)*Math.min(.025,speed*.0009)+landingKick*.5,10,dt);
@@ -1142,9 +1155,9 @@ function applyGraphicsQuality(q:string){
 ($('#quality') as HTMLSelectElement).addEventListener('change',e=>applyGraphicsQuality((e.target as HTMLSelectElement).value));
 try{const pref=JSON.parse(localStorage.getItem('flowstate-settings-v1')||'{}');if(pref.sens)($('#sens') as HTMLInputElement).value=String(pref.sens);if(pref.fov){baseFov=Number(pref.fov);camera.fov=baseFov;camera.updateProjectionMatrix();($('#fov') as HTMLInputElement).value=String(baseFov);}const memory=(navigator as Navigator&{deviceMemory?:number}).deviceMemory||8;const recommended=(navigator.hardwareConcurrency||8)<=4||memory<=4?'low':'medium';const quality=pref.quality||recommended;($('#quality') as HTMLSelectElement).value=quality;applyGraphicsQuality(quality);if(pref.motion!==undefined)($('#motion') as HTMLInputElement).checked=!!pref.motion;}catch{}
 // Dev-only hook for automated headless course runs (stripped from production builds).
-if(import.meta.env.DEV){const debug={state:()=>({mode,enemies:enemies.length,sprintOn,stage:speedStageNow,perfects:perfectCount,rampGrade,x:position.x,y:position.y,z:position.z,vx:velocity.x,vy:velocity.y,vz:velocity.z,grounded,coyote,airJumps,jumpBuffer,wasGrounded,sliding,ability,grapple:!!grapple,yaw,race:race?{state:race.state,time:race.time,difficulty:race.difficulty,gates:race.player.gates,progress:race.player.progress,finished:race.player.finished,playerTime:race.player.time,rivalGates:race.rival.gates,rivalProgress:race.rival.progress,rivalFinished:race.rival.finished,rivalTime:race.rival.time,rivalRespawns:race.rival.respawns,rivalPerfects:race.bot.body.perfects,rivalSpeed:Math.hypot(race.bot.body.velocity.x,race.bot.body.velocity.z),bumps:race.bumps,rival:{x:race.bot.body.position.x,y:race.bot.body.position.y,z:race.bot.body.position.z}}:null,time:gauntlet?.time??0,checkpoint:gauntlet?.checkpoint??0,respawns:gauntlet?.respawns??0,started:gauntlet?.started??false,title:$('#objective-title').textContent,copy:$('#objective-copy').textContent,abilityText:$('#ability').textContent,notice:$('#notice').textContent}),setView:(y:number,p:number)=>{yaw=y;pitch=p;},teleport:(x:number,y:number,z:number)=>{position.set(x,y,z);velocity.set(0,0,0);lastSafePosition.copy(position);}};(window as unknown as {__flowstate:unknown}).__flowstate=debug;
+if(import.meta.env.DEV){const debug={state:()=>({mode,enemies:enemies.length,sprintOn,stage:speedStageNow,perfects:perfectCount,rampGrade,x:position.x,y:position.y,z:position.z,vx:velocity.x,vy:velocity.y,vz:velocity.z,grounded,coyote,airJumps,jumpBuffer,wasGrounded,sliding,ability,grapple:!!grapple,yaw,race:race?{state:race.state,time:race.time,difficulty:race.difficulty,gates:race.player.gates,progress:race.player.progress,finished:race.player.finished,playerTime:race.player.time,rivalGates:race.rival.gates,rivalProgress:race.rival.progress,rivalFinished:race.rival.finished,rivalTime:race.rival.time,rivalRespawns:race.rival.respawns,rivalPerfects:race.bot.body.perfects,rivalSpeed:Math.hypot(race.bot.body.velocity.x,race.bot.body.velocity.z),bumps:race.bumps,cue:race.cue,rivalFlash:race.rivalFlash,rivalProjected:race.rivalProjected,shake:shakeAmp,rivalSlots:race.bot.body.sliding,rival:{x:race.bot.body.position.x,y:race.bot.body.position.y,z:race.bot.body.position.z}}:null,time:gauntlet?.time??0,checkpoint:gauntlet?.checkpoint??0,respawns:gauntlet?.respawns??0,started:gauntlet?.started??false,title:$('#objective-title').textContent,copy:$('#objective-copy').textContent,abilityText:$('#ability').textContent,notice:$('#notice').textContent}),setView:(y:number,p:number)=>{yaw=y;pitch=p;},teleport:(x:number,y:number,z:number)=>{position.set(x,y,z);velocity.set(0,0,0);lastSafePosition.copy(position);}};(window as unknown as {__flowstate:unknown}).__flowstate=debug;
  // DOM bridge so isolated-world automation can drive it: set data-fs-cmd, dispatch 'fs-cmd', read data-fs-out.
- document.addEventListener('fs-cmd',()=>{const cmd=JSON.parse(document.body.dataset.fsCmd||'{}');if(cmd.view)debug.setView(cmd.view[0],cmd.view[1]);if(cmd.teleport)debug.teleport(cmd.teleport[0],cmd.teleport[1],cmd.teleport[2]);document.body.dataset.fsOut=JSON.stringify(debug.state());});}
+ document.addEventListener('fs-cmd',()=>{const cmd=JSON.parse(document.body.dataset.fsCmd||'{}');if(cmd.view)debug.setView(cmd.view[0],cmd.view[1]);if(cmd.teleport)debug.teleport(cmd.teleport[0],cmd.teleport[1],cmd.teleport[2]);if(cmd.vel)velocity.set(cmd.vel[0],cmd.vel[1],cmd.vel[2]);document.body.dataset.fsOut=JSON.stringify(debug.state());});}
 arenaInit();
 function arenaInit(){mode='menu';buildArena();ui('menu');}
 
