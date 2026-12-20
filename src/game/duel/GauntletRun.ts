@@ -50,6 +50,8 @@ const SPLITS_KEY = 'flowstate-gauntlet-splits-v1';
 const GHOST_KEY = 'flowstate-gauntlet-ghost-v1';
 const LAYOUT_KEY = 'flowstate-gauntlet-layout-v1';
 const MAX_GHOST_SAMPLES = 3000;
+const CONTROLS_HINT = 'Shift sprint · E or right click slide · Space jump · C dash · Slide or jump right before landing for a perfect landing.';
+const CONTROLS_HINT_VR = 'L-stick click sprint · A slide · Trigger jump · R-grip dash · Slide or jump right before landing for a perfect landing.';
 const RESPAWN_PENALTY = 2.5;
 const GAUNTLET_FOG = 0.0072;
 /** Global scene lights are dimmed in the Gauntlet for contrast, then restored. */
@@ -179,12 +181,13 @@ export function gauntletSectionIndex(run: GauntletRun, z: number): number {
 export function gauntletHud(run: GauntletRun, speed: number, playerZ: number, ability: GauntletAbilityState, out: GauntletHudText): GauntletHudText {
   const gates = run.course.checkpoints.length;
   const dashKey = ability.vr ? 'R-GRIP' : 'C';
-  out.ability = ability.dashCooldown > 0 ? 'AIR DASH ' + ability.dashCooldown.toFixed(1) + 's' : ability.energy < ability.dashCost ? 'AIR DASH · LOW ENERGY' : 'AIR DASH READY · ' + dashKey + ' IN THE AIR · ' + (ability.vr ? 'A' : 'CTRL') + ' SLIDE';
+  out.ability = ability.dashCooldown > 0 ? 'AIR DASH ' + ability.dashCooldown.toFixed(1) + 's' : ability.energy < ability.dashCost ? 'AIR DASH · LOW ENERGY' : 'AIR DASH READY · ' + dashKey + ' IN THE AIR · ' + (ability.vr ? 'A' : 'E / RMB') + ' SLIDE';
   const next = run.checkpoint < gates ? run.course.checkpoints[run.checkpoint].position : run.course.finish.position;
   out.targetX = next.x; out.targetZ = next.z;
   out.targetLabel = run.checkpoint < gates ? 'NEXT · GATE ' + (run.checkpoint + 1) + ' / ' + gates : 'NEXT · FINISH ARCH';
   const s = gauntletSectionIndex(run, playerZ), section = run.course.layout.sections[s];
-  out.hint = section.hint;
+  // First seconds of a run: the controls line, so nobody has to find them in a menu.
+  out.hint = !run.started || run.time < 8 ? (ability.vr ? CONTROLS_HINT_VR : CONTROLS_HINT) : section.hint;
   if (!run.started) {
     out.title = 'THE GAUNTLET // REACH THE FINISH ARCH';
     out.copy = 'Pass ' + gates + ' cyan gates · clock starts when you move' + (run.ghost ? ' · violet runner = your best run' : run.staleRecord ? ' · new layout: PB resets' : '');

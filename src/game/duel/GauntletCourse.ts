@@ -10,7 +10,7 @@
  *     cleared by a plain jump at 9.5 or 12.5 m/s, jumping up to 1.5 m early
  *     (`beginnerLanding`). No tricks needed.
  *
- *   ORANGE (right, x 2..10): only for built-up speed. Hold Ctrl and slide down
+ *   ORANGE (right, x 2..10): only for built-up speed. Hold slide (E / right mouse) down
  *     the chute (sliding downhill accelerates), slide-jump off the lip (+speed),
  *     air jump, air dash (+speed). The gaps (44-62 m) are longer than the whole
  *     skill kit reaches from sprint speed, so speed from the chute (and, in
@@ -163,7 +163,7 @@ function buildLayout(): GauntletLayout {
   forkSigns(hub1);
   const o2a = orange('o2a', 1, hub1, { drop: 7, length: 22, gap: 50, dh: -2 });
   const kicker = add(deck('kicker', 1, 'risk', ORANGE_X[0], ORANGE_X[1], o2a.landNear, o2a.landNear - 24, o2a.landTop));
-  const firstSend = send(o2a, kicker, 'land it perfect (Ctrl as you touch down) and keep sliding');
+  const firstSend = send(o2a, kicker, 'land it perfect (slide as you touch down) and keep sliding');
   const o2b = orange('o2b', 1, kicker, { drop: 6, length: 18, gap: 61, dh: -2 }, firstSend);
   const hub2 = hub('hub2', 2, o2b.landNear, o2b.landTop);
   send(o2b, hub2, 'chain send: needs the kicker landing speed');
@@ -208,8 +208,8 @@ function buildLayout(): GauntletLayout {
 
   // Sections: z ranges, and a void height 10 m under the lowest surface each section can drop you onto.
   const names = [
-    ['LAUNCH', 'launch gantry', 'SAFE: hop the left stairs · FAST: CTRL slide the orange chute, then JUMP · JUMP · DASH'],
-    ['KICKER CHAIN', 'kicker deck', 'FAST: send to the kicker, land PERFECT (Ctrl as you touch down), slide on and send again'],
+    ['LAUNCH', 'launch gantry', 'SAFE: hop the left stairs · FAST: slide (E / right click) down the orange chute, then JUMP · JUMP · DASH'],
+    ['KICKER CHAIN', 'kicker deck', 'FAST: send to the kicker, land PERFECT (slide as you touch down), slide on and send again'],
     ['CASCADE DROP', 'reactor well', 'SAFE: drop down the cascade · FAST: the longest chute, the biggest send'],
     ['UPSEND', 'exhaust stacks', 'FAST: slide, then send UP: second jump high, dash late'],
     ['FINAL SEND', 'finish arch', 'SAFE: step down to the finish · FAST: one last chute and send'],
