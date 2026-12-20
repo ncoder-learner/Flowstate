@@ -386,3 +386,23 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .perfect-flash{background:radial-gradient(ellipse at center,rgba(216,251,255,0) 38%,rgba(216,251,255,.4) 100%)}
 .perfect-flash.go{animation:fs-perfect .3s ease-out}
 @keyframes fs-perfect{0%{opacity:1}100%{opacity:0}}
+
+/* Showdown: rival difficulty picker under the SHOWDOWN button */
+.menu .showdown-difficulty{display:flex;align-items:center;gap:6px;margin:-3px 0 4px}
+.menu .showdown-difficulty>span{font-size:9px;letter-spacing:.22em;color:#ff9fb6;opacity:.85;margin-right:4px}
+.menu .showdown-difficulty button{flex:1;min-height:0;padding:7px 0;justify-content:center;font-size:10px;letter-spacing:.16em;border-color:rgba(255,61,110,.35);background:rgba(18,12,20,.85)}
+.menu .showdown-difficulty button:before{display:none}
+.menu .showdown-difficulty button:hover{transform:none;border-color:#ff3d6e;background:rgba(90,15,34,.6)}
+.menu .showdown-difficulty button.active{background:#ff3d6e;border-color:#ff3d6e;color:#14070b;font-weight:bold;text-shadow:none}
+
+/* Showdown race bar and countdown */
+.race-hud{position:absolute;bottom:96px;left:50%;transform:translateX(-50%);width:min(420px,80vw);display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto;column-gap:12px;align-items:center;padding:8px 14px;background:rgba(4,11,18,.82);border:1px solid rgba(132,194,225,.3)}
+.race-hud b{grid-row:1/3;font:800 30px/1 'Barlow Condensed',sans-serif;color:#3fd0f2;letter-spacing:.02em}
+.race-hud b.behind{color:#ff3d6e}
+.race-track{position:relative;height:4px;background:rgba(255,255,255,.14);margin:6px 0}
+.race-track i{position:absolute;top:-5px;width:4px;height:14px;margin-left:-2px;transition:left .1s linear}
+#race-you{background:#3fd0f2;box-shadow:0 0 8px #3fd0f2}
+#race-rival{background:#ff3d6e;box-shadow:0 0 8px #ff3d6e}
+.race-hud span{font-size:10px;letter-spacing:.16em;color:#dfe8ee}
+.race-count{position:absolute;top:42%;left:50%;transform:translate(-50%,-50%);font:900 128px/1 'Barlow Condensed',sans-serif;color:#fff;text-shadow:0 0 24px rgba(63,208,242,.6),0 4px 18px #000}
+.race-count.small{font-size:34px;letter-spacing:.2em}

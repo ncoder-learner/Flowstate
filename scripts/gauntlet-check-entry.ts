@@ -145,3 +145,4 @@ export function runCheck(): boolean {
   console.log(ok ? '\nGauntlet layout check PASSED' : '\nGauntlet layout check FAILED');
   return ok;
 }
+export { runRaceCheck } from './race-check';

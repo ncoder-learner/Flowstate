@@ -271,8 +271,8 @@ export interface GauntletCourse {
 }
 
 // Shared, never-disposed resources: rebuilding the course reuses GPU programs.
-const COLOR = { navy: 0x0b121b, graphite: 0x1a2430, steel: 0x2b3a48, deck: 0x1d2935, cyan: 0x3fd0f2, orange: 0xe17430 };
-const MAT = {
+export const COLOR = { navy: 0x0b121b, graphite: 0x1a2430, steel: 0x2b3a48, deck: 0x1d2935, cyan: 0x3fd0f2, orange: 0xe17430 };
+export const MAT = {
   deckSide: new THREE.MeshStandardMaterial({ color: 0x111a24, roughness: 0.6, metalness: 0.6, envMapIntensity: 0.9 }),
   steel: new THREE.MeshStandardMaterial({ color: COLOR.steel, roughness: 0.4, metalness: 0.85, envMapIntensity: 1.3 }),
   structure: new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.55, metalness: 0.7, envMapIntensity: 1.0 }),
@@ -290,7 +290,7 @@ addFlowPulse(MAT.orange, 'fs-pulse-orange');
 addDepthShade(MAT.steel, 'fs-depth-steel');
 addDepthShade(MAT.structure, 'fs-depth-structure');
 addDepthShade(MAT.deckSide, 'fs-depth-side');
-const GEO = {
+export const GEO = {
   box: new THREE.BoxGeometry(1, 1, 1),
   cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
   disc: new THREE.CylinderGeometry(1, 1, 0.06, 20),
@@ -302,7 +302,7 @@ const FINISH_COLOR = new THREE.Color(COLOR.cyan);
 const BEAM_NEXT = new THREE.Color(0x3fd0f2), BEAM_IDLE = new THREE.Color(0x0b2630), BEAM_PAD = new THREE.Color(0x1f6f86), BEAM_FINISH = new THREE.Color(0x58e0ff);
 
 /** Accumulates transforms per material and emits one InstancedMesh per material. */
-class Batch {
+export class Batch {
   private readonly items = new Map<THREE.Material, THREE.Matrix4[]>();
   private readonly dummy = new THREE.Object3D();
   constructor(private readonly geometry: THREE.BufferGeometry) {}
@@ -347,7 +347,7 @@ const inside = (d: DeckRect, x: number, z: number) => x >= Math.min(d.x0, d.x1) 
 
 /** Controller surface for a ramp (main.ts sticks to it and slides faster downhill). */
 export function rampSurface(r: CourseRamp): RampSurface {
-  return { minX: Math.min(r.x0, r.x1), maxX: Math.max(r.x0, r.x1), minZ: Math.min(r.zA, r.zB), maxZ: Math.max(r.zA, r.zB), zA: r.zA, yA: r.yA, zB: r.zB, yB: r.yB };
+  return { minX: Math.min(r.x0, r.x1), maxX: Math.max(r.x0, r.x1), minZ: Math.min(r.zA, r.zB), maxZ: Math.max(r.zA, r.zB), axis: 'z', sA: r.zA, yA: r.yA, sB: r.zB, yB: r.yB };
 }
 
 export function buildGauntletCourse(layout: GauntletLayout = GAUNTLET_LAYOUT): GauntletCourse {

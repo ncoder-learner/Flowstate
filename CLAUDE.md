@@ -18,7 +18,7 @@ Product rules (plan §3, summarized):
 5. Runs on weak hardware: smooth on a school Chromebook.
 6. Nothing sells advantage: cosmetic monetization only.
 7. No accusation mechanic.
-8. Frozen: Expedition, combat weapons, research modules, the old Showdown design, the solo Gauntlet.
+8. Frozen: Expedition, combat weapons, research modules, the old Showdown design.
    Keep them behind MORE MODES; don't delete or extend them. Chained (tether) is a Phase 8 side mode.
 
 ## Current phase

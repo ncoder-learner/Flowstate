@@ -113,5 +113,9 @@ export function normalLandingSpeed(speed: number): number {
   return excess > 0 ? MOMENTUM.sprintSpeed + excess * MOMENTUM.landingKeep : speed;
 }
 
-/** A sloped ground surface along z for the controller: top is yA at z = zA and yB at z = zB. */
-export interface RampSurface { minX: number; maxX: number; minZ: number; maxZ: number; zA: number; yA: number; zB: number; yB: number }
+/**
+ * A sloped ground surface for the controller. It slopes along `axis` (world x or z):
+ * the top is yA where that coordinate equals sA and yB where it equals sB. The
+ * min/max box bounds it in plan.
+ */
+export interface RampSurface { minX: number; maxX: number; minZ: number; maxZ: number; axis: 'x' | 'z'; sA: number; yA: number; sB: number; yB: number }
