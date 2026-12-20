@@ -1,97 +1,122 @@
-# FLOWSTATE — Viral Plan and Build Phases
+# FLOWSTATE — Master Plan
 
-Owner: Neal. Created 2026-12-19. This file is the source of truth for product direction.
-It overrides older roadmap docs where they conflict. Read it fully before starting any phase.
+Owner: Neal. Last rewritten 2026-12-19. This file is the source of truth for product direction.
+It overrides every older roadmap and design doc, including the old COMPETITIVE_SHOWDOWN_DESIGN.md,
+where they conflict. Read it fully before starting any phase.
 
 ---
 
 ## 1. The vision in one line
 
-**Wordle meets Trackmania, in first person, in your browser.**
-One new 45–90 second parkour course every day, the same for every player on Earth,
-with ghosts of real runs and a result card people paste into group chats.
+**Race to the arena, get a secret mission, outplay your rival.**
+Two runners race through a mirrored momentum-parkour course. Whoever finishes first gets to set up the
+arena. Then each gets a secret mission, and a short knockback fight decides who completes theirs first.
+Movement skill wins the race, the fight and the mind game. Rounds are about 2.5 minutes.
 
-## 2. Why: what we learned from Krillion and other breakouts
+### How we got here (Neal's playtests, 2026-12-19)
+- Phase 0 and 0.5 built a strong movement engine: sprint toggle, slide, uncapped momentum, perfect
+  landings, a speed meter with a FLOWSTATE stage.
+- Verdict: the movement is good, but plain parkour feels like any other parkour game. Harder jumps do
+  not fix that. Parkour must lead into something with strategy and spice.
+- A chained-runners tether idea was considered and kept as a later side mode only.
 
-- Krillion (browser daily trivia, solo dev, launched Jul 2026) reached ~6M daily players in ~5 months.
-  It worked because: same puzzle for everyone daily, under 3 minutes, a twist on a known format,
-  a share card that pastes cleanly, named tiers people say out loud, a reachable jackpot tier,
-  a public results browser, zero signup, and streamers turning it into reaction content.
-- Only Up and Trackmania Deep Dip 2: streamers suffering on camera and a public race to be first to
-  finish are the strongest streamer magnets for movement games.
-- Gorilla Tag: easy to learn, hard to master movement; free with cosmetics only.
-- Krunker: a real-skill game that runs in a browser can reach hundreds of millions.
+## 2. What we learned from breakout games
+
+- **Krillion** (browser daily trivia, ~6M daily players in ~5 months): a twist on a known format,
+  same puzzle for everyone daily, tiny time cost, share card, zero signup, streamers drove it.
+- **Among Us**: secret roles, bluffing, and a reveal that makes people react.
+- **Only Up / Trackmania Deep Dip**: streamers suffering on camera; public races to finish first.
+- **Fall Guys / Smash**: knocking people off ledges is instantly readable and clippable.
+- **Gorilla Tag**: easy to learn, hard to master movement; free with cosmetics only.
 
 ## 3. Product rules that override everything else
 
-1. **The Daily Run is the front door.** Opening the site drops the player into today's run within 5 seconds.
-   No account, no menu wall, no tutorial screen.
-2. **Same course for everyone each day**, reset at midnight America/New_York.
-3. **Nothing sells speed.** Monetization is cosmetic or convenience only.
-4. **Runs on weak hardware.** A school Chromebook must hold a smooth frame rate. Quest Browser stays supported.
-5. **Desktop, phone and Quest all supported.** Phones get touch controls and their own leaderboard.
-   Every share link must at minimum open a watchable ghost replay on a phone.
-6. **Freeze until Phase 5:** Expedition, combat, research modules, Competitive Showdown, real-time multiplayer.
-   Do not delete them. Hide them behind a secondary menu. Do not extend them.
-7. Existing rules still apply: work on `vr/webxr-development`, never push or merge to `main`, never deploy
-   unless Neal asks, a passing build is not a playtest, report honestly what was and wasn't tested.
+1. **Simple first.** A new player must understand the round in 60 seconds:
+   race, get a secret mission, knock them off, complete your mission.
+2. **Short and high energy.** Target round length about 2.5 minutes. No phase may be dead time.
+3. **Knockback only, no guns.** Fights use pulses, dashes, slide-tackles and the arena itself.
+   Old weapons stay frozen.
+4. **Single player first.** Every mode is playable against bots. Never block play waiting for a human.
+5. **Prove fun before netcode.** Build and validate everything against bots offline first.
+6. **Runs on weak hardware.** A school Chromebook must hold a smooth frame rate. Quest Browser stays supported.
+7. **Nothing sells advantage.** Monetization is cosmetic only.
+8. **No accusation mechanic.** Neal rejected it. Deduction pays off by stopping the opponent, not guessing.
+9. **Freeze:** Expedition, combat weapons, research modules, the old Showdown design. Keep them behind
+   More Modes. Do not extend them.
+10. Existing rules: work on `vr/webxr-development`, never push or merge to `main`, never deploy unless
+    Neal asks, a passing build is not a playtest, report honestly what was and wasn't tested.
 
-## 4. Daily Run spec
+## 4. Showdown v1 spec
 
-### Player loop
-1. Open link, running within 5 seconds.
-2. Unlimited attempts. Best time counts. Card shows attempt count.
-3. Finish: percentile, tier, world top ghost.
-4. Share: card, 10-second vertical clip, or "beat my ghost" link.
-5. Come back tomorrow. Streak counter.
-
-### Course generation
-- Convert the Gauntlet's sections into a **segment library**: each segment has a defined entry pose,
-  exit pose, a safe line, at least one faster hidden line, and a recovery path.
-- A **generator seeded by the date** stitches 4–6 segments into a 45–90 second course.
-- Every generated course must pass the existing `check:gauntlet` jump-limit validator before it can go live.
-  Extend the validator to cover segment joins.
-- Same seed must produce byte-identical courses on every client.
-
-### Movement changes
-- **Auto-sprint**: holding forward runs at sprint speed.
-- **Instant restart** on R in under 0.5 s, full reset of timer and course state.
-- **Checkpoint respawn** with a small time penalty so new players always finish.
-- **Perfect landing**: a tight timing window on landing that preserves full horizontal speed,
-  with a visible flash and a sound so viewers can see the skill.
-- Air jump and air dash introduced by in-world prompts the first time a gap needs them.
-
-### Tiers
-Time becomes a percentile of today's finishers, which maps to a named tier:
-
-| Tier | Share of finishers |
+### Round timeline
+| Phase | Target time |
 |---|---|
-| Lagging | Bottom 30% |
-| Stable | 30–60% |
-| Synced | 60–85% |
-| Overclocked | 85–97% |
-| **Flowstate** | Top 3% |
+| Run | about 45 s |
+| Mission reveal | 3 s |
+| Setup, first finisher only | up to 10 s, and the second finisher watches it happen live |
+| Arena | about 90 s, hard cap, arena shrinks |
+| Reveal | about 10 s |
 
-"I hit Flowstate" is the brand moment. Make the tier reveal feel like an event.
+Match = best of 3, about 8 minutes.
 
-### Rare Lines
-Track which route each finisher took through each segment. Finishing on a line taken by under 5% of
-finishers earns a **Rare Line** badge on the card, regardless of time.
+### 1. The Run
+- Mirrored course: both runners start at opposite ends and race to the arena.
+- Paths cross at least once in the middle so runners see and can bump each other.
+- Each side has a blue safe line and an orange fast line, using the Phase 0.5 movement and course checker.
+- Mirrored halves must be provably equal: run the course checker on both sides.
 
-### Share card
-`FLOWSTATE #<day number> · <time>s · <tier> · top <x>% · <n> tries`
-plus one colored square per segment comparing the player's split to the world median.
-Must paste cleanly as plain text and also render as an image.
+### 2. Mission reveal
+- On finishing, a card flips: your secret mission.
+- Three objectives in the arena light up in your color. Only one is real. The opponent sees your three
+  lit objectives too, and you see theirs. You must fake interest in the decoys.
 
-### Ghosts and crowd
-- Every finished run uploads a ghost, reusing the Echo system.
-- After finishing: replay with up to 50 real ghosts at once and a heatmap of where players fell.
-- "Beat my ghost" link opens straight into a race against that ghost.
+### 3. Setup, first finisher only
+- Setup time = lead time, capped at 10 s.
+- The first finisher picks:
+  - one gear item, and
+  - which arena zone collapses first.
+- The second finisher spawns with whatever gear is left and watches the setup happen.
 
-### Backend
-- Free tier first. Supabase is fine since Neal already knows it.
-- Store: daily seed, scores, ghost data, route IDs per segment. Guests stay in localStorage, no signup.
-- Anti-cheat baseline: a score is only accepted with its ghost, and top runs get replay-validated server-side.
+### 4. The Arena
+- Knockback only: kinetic pulse, dash hits, slide-tackle. Getting knocked off the arena means a short
+  respawn delay, not a loss.
+- **You win only by completing your real mission.**
+- **Interrupting steals progress**: knock an opponent off while they work an objective and you take
+  part of their progress toward yours.
+- **The arena shrinks**: zones break apart over 90 s, forcing action and ending stalemates.
+- **Sudden death**: if time runs out, a core drops in the center; first to touch it wins.
+
+### 5. The Reveal
+- Shows both real missions, with a replay of each player's key moments labeled FAKE and REAL.
+- Shows who stole progress, knock-offs, and the winning moment. Then the next round or a rematch.
+
+### v1 missions
+Missions should look alike on purpose, so any action could be real or a bluff:
+- **Beacon**: activate your real objective node for a total of N seconds.
+- **High Ground**: stand on your real elevated objective for 20 s total.
+- **Ring Out**: knock the opponent off the arena once while standing in your real zone.
+- **Courier**: carry a core from your real objective to the center.
+- **Puppet**: make the opponent touch your real objective node.
+
+### v1 gear (pick one)
+- **Bounce pad**: place it once, launches anyone who steps on it.
+- **Wall**: raise one temporary barrier.
+- **Glitch field**: a zone that hides whoever stands in it from the opponent's view.
+- **Echo decoy**: spawns a ghost of you replaying your last few seconds of movement to fake an objective.
+
+### Clips and streamers
+- Slow motion and a sound sting on every knock-off.
+- Reveal replay with FAKE and REAL overlays.
+- **Streamer mode**: a viewer-facing overlay that shows the opponent's real objective, so chat knows what the
+  streamer doesn't. Streamer's own HUD never shows it.
+- **Invite code**: a streamer can pull a viewer into a private 1v1 before matchmaking exists.
+
+### Bots
+- Bots run the Run on both lines at chosen difficulty.
+- In the arena, bots pursue their real mission, sometimes visit decoys to bluff, and interrupt the player
+  when they see them working an objective.
+- Same physics as the player. No cheating.
+- Difficulty: Easy, Normal, Hard.
 
 ## 5. Build phases and gates
 
@@ -99,24 +124,25 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 
 | Phase | Build | Gate to move on |
 |---|---|---|
-| 0. Finish and freeze | Finish the current Gauntlet pass. Hide frozen modes behind a secondary menu. Create or update CLAUDE.md | Neal says the Gauntlet is fun |
-| 0.5. Movement Identity | Tap Shift toggles sprint; slide on Ctrl (Shift never slides). Uncapped skill speed: perfect landings, slide-jumps and dashes add speed with soft diminishing returns (beginner stays at sprint, a skilled chain reaches 2–3×). Slide is the speed tool: accelerates downhill, bleeds slowly on flat, boost on slide-jump; slopes in the course. Perfect landing window with flash and sound. Speed meter with stages, top stage FLOWSTATE, cheap effects. Course lines redesigned: blue clearable at sprint without tricks, orange only with built-up speed; jump-limit table re-derived and check:gauntlet validates blue at base speed and orange at skilled-chain speed. Beginner vs expert gap visibly huge | Neal says the movement feels special and the Gauntlet is fun |
-| 1. Daily Run MVP | Segment library, date-seeded generator, validator coverage, auto-sprint, instant restart, perfect landing, tiers, share card, Daily Run as the landing screen | Works end to end for 7 straight days locally |
-| 2. Online + private beta | Backend, leaderboard, ghost upload, beat-my-ghost links, percentile, Rare Lines, streaks, Chromebook performance pass | 20–50 testers, most still playing on day 7, people share unprompted |
-| 3. Public launch features | Auto vertical clip export, fail cam, link preview images, ghost crowd and fall heatmap, phone touch controls and phone board, streamer mode | Neal approves launch |
-| 4. The Tower | Weekly or seasonal brutal no-checkpoint vertical climb, live highest-floor counter, first-to-finish race, streamer ghost codes for chat races | Streamers racing it |
-| 5. If it takes off | Supporter unlock, cosmetics, glitch-day modifiers, Quest board, Discord Activity wrapper, server scaling | Revenue covers costs |
-| 6. Later | Course editor, async ghost duels, then Showdown and real multiplayer only if player count justifies it | — |
+| 0. Finish and freeze | DONE | Done |
+| 0.5 Movement identity | DONE. Sprint toggle, slide on E or right click, uncapped momentum, perfect landing, speed meter | Done |
+| 1. The Run | Mirrored race course with crossing paths, one bot opponent racing on the other side, finish order and lead time | Racing the bot is tense and close |
+| 2. The Arena | Arena with zones, knockback pulse, dash hits, slide-tackle, respawn delay, shrinking zones, sudden-death core. Test with the bot as a simple fighter | Knocking each other off feels great |
+| 3. Missions and bluffing | Mission reveal card, three lit objectives with one real, the five v1 missions, progress stealing, bot that bluffs a little | Neal enjoys reading and fooling the bot |
+| 4. Setup and gear | Setup phase from lead time, four gear items, zone collapse choice | Winning the race clearly matters |
+| 5. Reveal and match flow | FAKE and REAL replay, best of 3, rematch, results, slow-mo knock-offs | A full match is fun start to finish |
+| 6. Online 1v1 | WebRTC peer-to-peer, invite codes, bot fill-in, lag handling for knockback | Online feels as good as offline |
+| 7. Launch features | Streamer mode overlay, clip export, link previews, Daily Run of the race course with share card, tutorial match | Neal approves launch |
+| 8. Later modes | 2v2 with a shared mission and one traitor, Chained mode with tether, traps, intel shards on risky lines, comeback boost, cosmetics | Player count justifies it |
 
 ## 6. Feedback from Neal so far, still in force
 
-- Tethers removed. Do not bring them back.
+- Tethers removed from the old Gauntlet. A tether only returns in the later Chained mode.
 - Air dash must feel strong.
 - The goal and the path must always be obvious at speed.
 - Graphics need a big upgrade, but never at the cost of Chromebook or Quest performance.
-- Orbs in the Gauntlet need a clear on-screen purpose or must be removed.
-- Fix the broken text encoding, strings like `â—†` and `â€”`.
-- (Phase 0 playtest) Orange must be harder than blue: blue forgiving at normal sprint, orange only with built speed.
-- (Phase 0 playtest) It must not feel like a normal parkour game: speed has to be special and streamer-worthy.
-- (Phase 0 playtest) Sprint is a Shift toggle, slide is Ctrl, Shift never slides. Slide must be useful.
-- (Phase 0 playtest) Dashes feel good now and sprint is noticeable: keep that.
+- Controls: Shift toggles sprint. Slide is E or right mouse button. Never Ctrl, because Ctrl+W closes the tab.
+- Plain parkour is not enough. Every phase must add strategy or spice, not just harder jumps.
+- Must be fun as single player. Bots fill every empty slot.
+- No accusation mechanic.
+- Knockback fights only, no guns.

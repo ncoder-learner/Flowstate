@@ -1,30 +1,34 @@
 # FLOWSTATE: start here
 
-First-person momentum parkour in the browser (desktop + Meta Quest 3S via WebXR).
+**Showdown:** race a rival through a mirrored momentum-parkour course, get a secret mission, outplay
+them in a short knockback arena. Browser game, web first (Quest 3S work is paused by the owner).
 TypeScript · Three.js 0.180 · Vite 7 · Rapier compat 0.19 · LocalStorage saves.
 
 ## Master plan
 
-**`docs/FLOWSTATE_VIRAL_PLAN.md` is the source of truth.** Read it fully before starting any phase.
-It overrides `docs/FLOWSTATE_REDESIGN_ROADMAP.md` and `docs/COMPETITIVE_SHOWDOWN_DESIGN.md` where they conflict.
+**`docs/FLOWSTATE_VIRAL_PLAN.md` is the source of truth** (rewritten 2026-12-19). Read it fully before
+starting any phase, especially §1 (vision), §3 (product rules), §4 (Showdown v1 spec), §5 (phases).
+It overrides every older roadmap and design doc, including `docs/COMPETITIVE_SHOWDOWN_DESIGN.md`.
 
 Product rules (plan §3, summarized):
-1. The Daily Run is the front door: running within 5 s, no account, no menu wall, no tutorial screen.
-2. Same course for everyone each day, reset at midnight America/New_York.
-3. Nothing sells speed: cosmetic or convenience monetization only.
-4. Runs on weak hardware: smooth on a school Chromebook; Quest Browser stays supported.
-5. Desktop, phone and Quest supported; every share link opens a watchable ghost replay on a phone.
-6. Frozen until Phase 5: Expedition, combat, research modules, Competitive Showdown, real-time
-   multiplayer. Don't delete them, don't extend them; they live behind the hub's MORE MODES screen.
+1. Simple first: a new player understands the round in 60 s (race, secret mission, knock them off, complete it).
+2. Short and high energy: rounds about 2.5 min, no dead time.
+3. Knockback only, no guns. Old weapons stay frozen.
+4. Single player first: every mode playable against bots. Prove fun offline before netcode.
+5. Runs on weak hardware: smooth on a school Chromebook.
+6. Nothing sells advantage: cosmetic monetization only.
+7. No accusation mechanic.
+8. Frozen: Expedition, combat weapons, research modules, the old Showdown design, the solo Gauntlet.
+   Keep them behind MORE MODES; don't delete or extend them. Chained (tether) is a Phase 8 side mode.
 
 ## Current phase
 
-**Phase 0.5: Movement Identity. Built; waiting for the owner's playtest.**
-(Phase 0 was not approved: orange was easier than blue and it felt like a normal parkour game.)
-Gate to Phase 1: the owner says the movement feels special and the Gauntlet is fun.
+**Phase 1: The Run.** Mirrored race course with crossing paths, one bot opponent (Easy/Normal/Hard)
+on the other side, finish order and lead time. Launched from SHOWDOWN at the top of the main menu.
+Gate to Phase 2: the owner says racing the bot is tense and close.
 
 Build strictly one phase at a time in plan §5 order. At the end of each phase: stop, report
-(Code implemented / Build and CI verified / Browser tested / Quest tested / Known issues), wait for
+(Code implemented / Build and CI verified / Browser tested / Quest: paused / Known issues), wait for
 approval, then update this section.
 
 ## Git rules
@@ -46,7 +50,7 @@ approval, then update this section.
 ## Must-knows
 
 - `src/main.ts` is huge. Make targeted, unique-match edits only; no global find/replace.
-- Never change save keys or wipe saves. Gauntlet layout changes bump `GAUNTLET_LAYOUT.id`
+- Never change save keys or wipe saves. Gauntlet and race layout changes bump their layout id
   (old records are ignored, never deleted).
 - Performance: shared materials, InstancedMesh, no per-frame allocation, shadows off, pixel ratio
   ≤ 1.25, no post-processing, don't toggle light visibility.
