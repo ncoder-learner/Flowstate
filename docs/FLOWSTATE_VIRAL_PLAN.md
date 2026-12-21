@@ -128,6 +128,7 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 | 0.5 Movement identity | DONE. Sprint toggle, slide on E or right click, uncapped momentum, perfect landing, speed meter | Done |
 | 1. The Run | Mirrored race course with crossing paths, one bot opponent racing on the other side, finish order and lead time | Racing the bot is tense and close |
 | 2. The Arena | Arena with zones, knockback pulse, dash hits, slide-tackle, respawn delay, shrinking zones, sudden-death core. Test with the bot as a simple fighter | Knocking each other off feels great |
+| 2.5 Segment library | Not built yet. A library of course segments, each with its own combo (slide into a slot then jump, launch pad into a mid-air dash, chute into a jump at the bottom, a late dash onto a beam, and more). Every round stitches a new random mirrored course from them, and the checker (`check:gauntlet`) validates each stitched course before it is used | Fresh courses every round still feel fair and readable |
 | 3. Missions and bluffing | Mission reveal card, three lit objectives with one real, the five v1 missions, progress stealing, bot that bluffs a little | Neal enjoys reading and fooling the bot |
 | 4. Setup and gear | Setup phase from lead time, four gear items, zone collapse choice | Winning the race clearly matters |
 | 5. Reveal and match flow | FAKE and REAL replay, best of 3, rematch, results, slow-mo knock-offs | A full match is fun start to finish |

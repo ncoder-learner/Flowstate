@@ -583,6 +583,9 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
   for (const d of layout.decks) {
     const x = (d.x0 + d.x1) / 2, z = (d.z0 + d.z1) / 2, sx = Math.abs(d.x1 - d.x0), sz = Math.abs(d.z1 - d.z0), bottom = d.top - d.thickness;
     box3(d.x0, d.x1, bottom, d.top, d.z0, d.z1);
+    // The arena's landing zone keeps its collider here (the race and its checker run onto it) but
+    // src/game/arena draws it, with the rest of the arena, so it can break in the fight.
+    if (d.kind === 'arena') continue;
     const rival = d.side === 'B';
     const topMat = rival ? RIVAL.deck : d.kind === 'risk' ? DECK_MATERIAL.risk : DECK_MATERIAL.route;
     if (d.thickness > 1.2) {
@@ -590,7 +593,7 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
       boxes.add(MAT.structure, x, (bottom + d.top - 0.6) / 2, z, sx - 0.2, d.thickness - 0.6, sz - 0.2);
     } else boxes.add(topMat, x, d.top - d.thickness / 2, z, sx, d.thickness, sz);
     boxes.add(MAT.deckSide, x, bottom - 0.12, z, sx - 0.3, 0.24, sz - 0.3);
-    const edge = rival ? RIVAL.edgeDim : d.kind === 'arena' ? RIVAL.arena : d.kind === 'risk' ? MAT.orange : MAT.cyan;
+    const edge = rival ? RIVAL.edgeDim : d.kind === 'risk' ? MAT.orange : MAT.cyan;
     const e = 0.14, ey = d.top + 0.012;
     boxes.add(edge, Math.min(d.x0, d.x1) + e / 2, ey, z, e, 0.03, sz);
     boxes.add(edge, Math.max(d.x0, d.x1) - e / 2, ey, z, e, 0.03, sz);

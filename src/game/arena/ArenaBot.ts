@@ -1,0 +1,342 @@
+/**
+ * Showdown arena bot (Phase 2): a simple fighter on the player's physics.
+ *
+ * BODY: RacerBody (src/game/race/RaceBot.ts), the player controller rule for rule, against
+ * the arena's live collider and ramp lists (a broken zone is gone for the bot too).
+ *
+ * BRAIN: presses the same inputs a player would, turning its view at a human rate.
+ *   chase:   heads for the player along the ramps between zones (never off an edge on
+ *            purpose: it brakes when the ground ahead runs out);
+ *   pulse:   when the player is close and in front, after its reaction time;
+ *   dash:    jumps and dashes into the player from mid range (normal, hard);
+ *   tackle:  slides into the player at speed (normal, hard);
+ *   dodge:   jumps aside when the player's pulse charges or a dash comes in;
+ *   edges:   leaves a zone that is about to break; Hard works round to the centre side
+ *            of the player, so its hits send the player outward;
+ *   recover: knocked off, it steers back with its air jumps and dash.
+ * No cheating: the same speeds, jumps, dash and cooldowns as the player.
+ */
+import * as THREE from 'three';
+import { FEEL } from '../../config';
+import type { RampSurface } from '../Momentum';
+import { RacerBody, type BotDifficulty, type RacerInput } from '../race/RaceBot';
+import { groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
+
+const DT = 1 / 120, EYE = 1.7;
+
+interface FightProfile {
+  /** Seconds between noticing and acting (re-decides this often). */
+  reaction: number;
+  /** Aim error (rad) on pulses and dashes. */
+  aim: number;
+  pulseRange: number; pulseChance: number;
+  /** Chance to dodge a charging pulse or an incoming dash. */
+  dodge: number;
+  dashAttack: number; tackle: number;
+  /** Chance to use the dash when recovering from a knock-off. */
+  recoverDash: number;
+  turnRate: number;
+  /** 0..1: how hard it works round to the centre side of the player. */
+  centreBias: number;
+  /** Chance per decision to stand still for a moment. */
+  idle: number;
+}
+const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
+  easy: { reaction: 0.55, aim: 0.4, pulseRange: 3.6, pulseChance: 0.45, dodge: 0, dashAttack: 0, tackle: 0, recoverDash: 0.5, turnRate: 4, centreBias: 0, idle: 0.2 },
+  normal: { reaction: 0.3, aim: 0.2, pulseRange: 4.4, pulseChance: 0.8, dodge: 0.35, dashAttack: 0.3, tackle: 0.25, recoverDash: 0.9, turnRate: 6, centreBias: 0.5, idle: 0.04 },
+  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0 },
+};
+
+/** What the bot sees each tick (filled by the fight, one reused object). */
+export interface ArenaSense {
+  player: THREE.Vector3; playerVel: THREE.Vector3;
+  playerAlive: boolean; playerWindup: boolean; playerDashing: boolean;
+  broken: ReadonlySet<ZoneId>; warn: ReadonlySet<ZoneId>;
+  /** Sudden death: the core's position, or null. */
+  core: { x: number; z: number; top: number } | null;
+  pulseReady: boolean;
+}
+
+type Mode = 'chase' | 'dashAttack' | 'tackle' | 'dodge' | 'idle';
+
+export class ArenaBot {
+  readonly body: RacerBody;
+  readonly profile: FightProfile;
+  readonly input: RacerInput = { forward: false, slideHeld: false, jumpPress: false, slidePress: false, dash: false };
+  /** Knockback stun: no input while > 0. */
+  stun = 0;
+  /** DEV tests: the brain presses nothing (the body still falls and takes hits). */
+  frozen = false;
+  /** Set when the brain fires a pulse this tick (the fight resolves it). */
+  wantPulse = false;
+  private accumulator = 0;
+  private decide = 0;
+  private mode: Mode = 'chase';
+  private modeTime = 0;
+  private pulseDelay = -1;
+  private aimErr = 0;
+  private dodgeSide = 1;
+  private dodgedWindup = false;
+  private recoverDashUsed = false;
+  private rng: number;
+  private readonly goal = new THREE.Vector3();
+  private readonly waypoint = { x: 0, z: 0 };
+  /** Heading for a ramp's line-up point (arrive slowly enough to turn onto it). */
+  private liningUp = false;
+
+  constructor(private readonly layout: ArenaLayout, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], seed = 1) {
+    this.body = new RacerBody(colliders, ramps, []);
+    this.profile = FIGHT_PROFILES[difficulty];
+    this.rng = seed * 4241 + 7;
+  }
+
+  private rand(): number { this.rng = (this.rng * 16807) % 2147483647; return this.rng / 2147483647; }
+
+  place(x: number, top: number, z: number, yaw: number): void {
+    this.body.place(x, top + EYE, z, yaw);
+    this.body.energy = 100; this.body.dashCooldown = 0;
+    this.stun = 0; this.mode = 'chase'; this.pulseDelay = -1; this.recoverDashUsed = false;
+  }
+
+  update(frameDt: number, sense: ArenaSense): void {
+    this.accumulator = Math.min(this.accumulator + frameDt, DT * 8);
+    while (this.accumulator >= DT) {
+      this.accumulator -= DT;
+      this.think(sense);
+      this.body.step(this.input);
+      if (this.stun > 0) this.stun = Math.max(0, this.stun - DT);
+    }
+  }
+
+  /** The bot's dash is a hit while it is this young (s), or -1. */
+  dashAge(): number { const b = this.body; return b.dashCarry > 0 ? FEEL.airDashCarryTime - b.dashCarry : -1; }
+
+  /** Ground at a point; a negative margin asks for ground all round it (that far), so the joins between decks and ramps stay solid. */
+  private ground(x: number, z: number, sense: ArenaSense, margin = 0): boolean {
+    const L = this.layout, br = sense.broken;
+    if (margin >= 0) return groundAt(L, x, z, br, margin);
+    const m = -margin;
+    return groundAt(L, x, z, br) && groundAt(L, x + m, z, br) && groundAt(L, x - m, z, br) && groundAt(L, x, z + m, br) && groundAt(L, x, z - m, br);
+  }
+
+  /** The zone the bot is on (or the zone a ramp under it leads to). */
+  private zoneOf(x: number, z: number, sense: ArenaSense): ZoneId | null {
+    const zn = zoneAt(this.layout, x, z, sense.broken, 0.4);
+    if (zn) return zn.id;
+    const r = rampAt(this.layout, x, z, sense.broken, 0.4);
+    return r ? r.to : null;
+  }
+
+  /** A ramp a runner can use now. */
+  private rampOpen(r: ArenaRamp, sense: ArenaSense): boolean { return !sense.broken.has(r.zone) && !sense.broken.has(r.from) && !sense.broken.has(r.to); }
+  /** All-pairs ramp hops (a zone about to break costs 2), rebuilt only when the broken / warning set changes. */
+  private hopKey = -1;
+  private hopTable = new Float64Array(0);
+  private hops(a: ZoneId, b: ZoneId, sense: ArenaSense): number {
+    const zones = this.layout.zones, n = zones.length;
+    let key = 0;
+    for (let i = 0; i < n; i++) { if (sense.broken.has(zones[i].id)) key |= 1 << i; if (sense.warn.has(zones[i].id)) key |= 1 << (i + 16); }
+    if (key !== this.hopKey) {
+      this.hopKey = key;
+      if (this.hopTable.length !== n * n) this.hopTable = new Float64Array(n * n);
+      const t = this.hopTable;
+      t.fill(Infinity);
+      for (let i = 0; i < n; i++) t[i * n + i] = 0;
+      for (const r of this.layout.ramps) {
+        if (!this.rampOpen(r, sense)) continue;
+        const f = zones.findIndex(z => z.id === r.from), g = zones.findIndex(z => z.id === r.to);
+        t[f * n + g] = Math.min(t[f * n + g], sense.warn.has(r.to) ? 2 : 1);
+        t[g * n + f] = Math.min(t[g * n + f], sense.warn.has(r.from) ? 2 : 1);
+      }
+      for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (t[i * n + k] + t[k * n + j] < t[i * n + j]) t[i * n + j] = t[i * n + k] + t[k * n + j];
+    }
+    let ia = 0, ib = 0;
+    for (let i = 0; i < n; i++) { if (zones[i].id === a) ia = i; if (zones[i].id === b) ib = i; }
+    return this.hopTable[ia * n + ib];
+  }
+
+  /** Next point toward zone `to` from zone `from` along the ramps (fewest hops, avoiding breaking zones), or null if not connected. */
+  private routeTo(from: ZoneId, to: ZoneId, sense: ArenaSense, px: number, pz: number): { x: number; z: number } | null {
+    const out = this.waypoint;
+    if (from === to) return null;
+    // The first ramp out of `from` whose far zone is closest to the goal.
+    let r: ArenaRamp | null = null, best = Infinity;
+    for (const q of this.layout.ramps) {
+      if ((q.from !== from && q.to !== from) || !this.rampOpen(q, sense)) continue;
+      const far = q.from === from ? q.to : q.from, d = this.hops(far, to, sense) + (sense.warn.has(far) ? 2 : 1);
+      if (d < best) { best = d; r = q; }
+    }
+    if (!r || !isFinite(best)) return null;
+    const latMid = r.axis === 'x' ? (r.minZ + r.maxZ) / 2 : (r.minX + r.maxX) / 2;
+    const forward = r.from === from, sFrom = forward ? r.sA : r.sB, sTo = forward ? r.sB : r.sA, dir = Math.sign(sTo - sFrom);
+    // Pure pursuit along the ramp's centre line (from 8 m before its start to 3 m past its end):
+    // aim 4 m ahead of our projection on that line, so a sprinting runner merges onto it smoothly.
+    const ax = r.axis === 'x', along = ax ? px : pz, lat = ax ? pz : px;
+    const half = (ax ? r.maxZ - r.minZ : r.maxX - r.minX) / 2;
+    const rel = (along - sFrom) * dir; // < 0 before the ramp's start
+    const latErr = Math.abs(lat - latMid);
+    let aimRel: number;
+    // Well off to the side: make for the start of the line first.
+    if (latErr > half + 3) aimRel = -8;
+    // Beside the start but off the line: step sideways onto the line (easing off so the turn fits).
+    else if (latErr > half - 1 && rel > -4) { aimRel = Math.min(rel, 0) - 0.5; this.liningUp = true; }
+    else aimRel = Math.min(Math.max(rel + 4, -8), (sTo - sFrom) * dir + 3);
+    const aimAlong = sFrom + dir * aimRel;
+    if (ax) { out.x = aimAlong; out.z = latMid; } else { out.x = latMid; out.z = aimAlong; }
+    return out;
+  }
+
+  /** The safest zone to stand on: not broken, not breaking soon; the core if possible. */
+  private safeZone(sense: ArenaSense, near: THREE.Vector3): ArenaZone | null {
+    let best: ArenaZone | null = null, bestD = Infinity;
+    for (const z of this.layout.zones) {
+      if (sense.broken.has(z.id) || sense.warn.has(z.id)) continue;
+      const d = Math.hypot((z.x0 + z.x1) / 2 - near.x, (z.z0 + z.z1) / 2 - near.z) - (z.id === 'core' ? 8 : 0);
+      if (d < bestD) { bestD = d; best = z; }
+    }
+    return best;
+  }
+
+  private think(sense: ArenaSense): void {
+    const b = this.body, input = this.input, p = b.position, P = this.profile;
+    input.jumpPress = false; input.slidePress = false; input.dash = false; input.forward = false; input.slideHeld = false;
+    this.wantPulse = false;
+    if (this.stun > 0 || this.frozen) return;
+    const feet = p.y - EYE, speed = Math.hypot(b.velocity.x, b.velocity.z);
+    this.modeTime += DT;
+
+    // --- Off the arena (or flying past its edge): recover with air jumps and the dash ---
+    if (!b.grounded && (!this.ground(p.x, p.z, sense, 0.2) || !this.ground(p.x + b.velocity.x * 0.45, p.z + b.velocity.z * 0.45, sense, 0))) {
+      let target: ArenaZone | null = null, bestD = Infinity, tx = 0, tz = 0;
+      const over = this.ground(p.x, p.z, sense, 0.2), under = zoneAt(this.layout, p.x, p.z, sense.broken, 0.2);
+      // Still over the arena but flying past its edge: steer for the middle of the zone below.
+      if (over && under) { target = under; tx = (under.x0 + under.x1) / 2; tz = (under.z0 + under.z1) / 2; bestD = -1; }
+      for (const z of this.layout.zones) {
+        if (bestD < 0) break;
+        if (sense.broken.has(z.id)) continue;
+        const cx = Math.min(Math.max(p.x, z.x0 + 1.5), z.x1 - 1.5), cz = Math.min(Math.max(p.z, z.z0 + 1.5), z.z1 - 1.5);
+        const d = Math.hypot(cx - p.x, cz - p.z) + Math.max(0, z.top - feet) * 2;
+        if (d < bestD) { bestD = d; target = z; tx = cx; tz = cz; }
+      }
+      if (target) {
+        this.turnToward(tx, tz, 1.5);
+        input.forward = true;
+        const dist = Math.hypot(tx - p.x, tz - p.z);
+        if (!over && b.velocity.y < -1 && feet < target.top + 2 && b.airJumps > 0) input.jumpPress = true;
+        if (!over && !this.recoverDashUsed && dist > 2.5 && b.dashCooldown <= 0 && b.energy >= FEEL.airDashAbilityCost && feet > target.top - 3.5 && Math.abs(this.yawErr(tx, tz)) < 0.3) {
+          this.recoverDashUsed = true;
+          if (this.rand() < P.recoverDash) b.dash();
+        }
+      }
+      return;
+    }
+    if (b.grounded) this.recoverDashUsed = false;
+
+    // --- Decisions, every reaction time ---
+    this.decide -= DT;
+    const toPx = sense.player.x - p.x, toPz = sense.player.z - p.z, dist = Math.hypot(toPx, toPz), dy = sense.player.y - p.y;
+    const myZone = this.zoneOf(p.x, p.z, sense);
+    if (this.decide <= 0) {
+      this.decide = P.reaction * (0.75 + this.rand() * 0.5);
+      this.aimErr = (this.rand() - 0.5) * 2 * P.aim;
+      if (this.mode === 'chase' && this.rand() < P.idle) { this.mode = 'idle'; this.modeTime = 0; }
+      else if (this.mode === 'chase' && sense.playerAlive && !sense.core && b.grounded) {
+        const facing = Math.abs(this.yawErr(sense.player.x, sense.player.z));
+        // Only commit where a miss still lands on the arena: ground 4 m beyond the player.
+        const ux = dist > 0.1 ? toPx / dist : 0, uz = dist > 0.1 ? toPz / dist : 0;
+        const safeBeyond = this.ground(sense.player.x + ux * 8, sense.player.z + uz * 8, sense, -0.6) && this.ground(sense.player.x + ux * 4, sense.player.z + uz * 4, sense, -0.6) && this.ground(sense.player.x + ux * 1.5, sense.player.z + uz * 1.5, sense, -0.6);
+        if (safeBeyond && dist > 6 && dist < 11 && facing < 0.25 && Math.abs(dy) < 1.5 && b.dashCooldown <= 0 && b.energy >= FEEL.airDashAbilityCost && this.rand() < P.dashAttack) { this.mode = 'dashAttack'; this.modeTime = 0; input.jumpPress = true; }
+        else if (safeBeyond && dist > 2.5 && dist < 6.5 && speed > 10.5 && facing < 0.3 && Math.abs(dy) < 1 && this.rand() < P.tackle) { this.mode = 'tackle'; this.modeTime = 0; }
+      }
+      if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
+        this.pulseDelay = P.reaction * 0.5;
+    }
+    if (this.pulseDelay >= 0) { this.pulseDelay -= DT; if (this.pulseDelay < 0) this.wantPulse = true; }
+    // Dodge a charging pulse or an incoming dash.
+    if (!sense.playerWindup && !sense.playerDashing) this.dodgedWindup = false;
+    if ((sense.playerWindup && dist < 5.5 || sense.playerDashing && dist < 8) && !this.dodgedWindup && b.grounded && this.mode !== 'dodge') {
+      this.dodgedWindup = true;
+      if (this.rand() < P.dodge) { this.mode = 'dodge'; this.modeTime = 0; this.dodgeSide = this.rand() < 0.5 ? -1 : 1; input.jumpPress = true; }
+    }
+
+    // --- Where to go ---
+    let gx: number, gz: number, run = true;
+    const safe = this.safeZone(sense, p);
+    const leave = myZone && (sense.warn.has(myZone) || sense.broken.has(myZone)) && !sense.core;
+    if (sense.core) { gx = sense.core.x; gz = sense.core.z; }
+    else if (leave && safe) { gx = (safe.x0 + safe.x1) / 2; gz = (safe.z0 + safe.z1) / 2; }
+    else if (!sense.playerAlive) { const c = safe ?? this.layout.zones[0]; gx = (c.x0 + c.x1) / 2; gz = (c.z0 + c.z1) / 2; }
+    else {
+      gx = sense.player.x; gz = sense.player.z;
+      // Work round to the centre side of the player: hits then send the player outward.
+      if (dist > 3.5 && P.centreBias > 0) {
+        const cx = this.layout.centre.x - sense.player.x, cz = this.layout.centre.z - sense.player.z, cl = Math.hypot(cx, cz);
+        if (cl > 1) { gx += cx / cl * 2.4 * P.centreBias; gz += cz / cl * 2.4 * P.centreBias; }
+      }
+      if (dist < 2.2) run = false;
+    }
+    // Across zones: follow the ramps.
+    const goalZone = this.zoneOf(gx, gz, sense);
+    this.liningUp = false;
+    const onRamp = rampAt(this.layout, p.x, p.z, sense.broken);
+    if (onRamp && !(goalZone && rampAt(this.layout, gx, gz, sense.broken) === onRamp)) {
+      // On a ramp: run it to whichever end is fewer hops from the goal's zone.
+      const up = !goalZone ? true : this.hops(onRamp.to, goalZone, sense) <= this.hops(onRamp.from, goalZone, sense), s = (up ? onRamp.sB : onRamp.sA) + Math.sign(up ? onRamp.sB - onRamp.sA : onRamp.sA - onRamp.sB) * 2.5;
+      const lat = onRamp.axis === 'x' ? (onRamp.minZ + onRamp.maxZ) / 2 : (onRamp.minX + onRamp.maxX) / 2;
+      if (onRamp.axis === 'x') { gx = s; gz = lat; } else { gx = lat; gz = s; }
+      run = true;
+    } else if (myZone && goalZone && myZone !== goalZone) { const w = this.routeTo(myZone, goalZone, sense, p.x, p.z); if (w) { gx = w.x; gz = w.z; run = true; } }
+    // A goal over the void (the player knocked out, a broken zone) is pulled back inside our own zone.
+    if (!onRamp && !this.ground(gx, gz, sense, -0.5)) {
+      const zn = zoneAt(this.layout, p.x, p.z, sense.broken, 0.4);
+      if (zn) { gx = Math.min(Math.max(gx, zn.x0 + 2), zn.x1 - 2); gz = Math.min(Math.max(gz, zn.z0 + 2), zn.z1 - 2); }
+    }
+    this.goal.set(gx, 0, gz);
+
+    // --- Modes ---
+    if (this.mode === 'idle') { if (this.modeTime > 0.45) this.mode = 'chase'; this.turnToward(sense.player.x, sense.player.z); return; }
+    if (this.mode === 'dodge') {
+      const away = Math.atan2(-toPx, -toPz) + this.dodgeSide * Math.PI / 2;
+      this.turnTo(away); input.forward = true;
+      if (this.modeTime > 0.4) this.mode = 'chase';
+      if (!this.ground(p.x - Math.sin(b.yaw) * 2.2, p.z - Math.cos(b.yaw) * 2.2, sense, -0.4)) { input.forward = false; this.mode = 'chase'; }
+      return;
+    }
+    if (this.mode === 'dashAttack') {
+      this.turnToward(sense.player.x, sense.player.z, 1, true);
+      input.forward = true;
+      if (!b.grounded && this.modeTime > 0.04 && b.dashCooldown <= 0) { b.dash(); this.mode = 'chase'; }
+      if (this.modeTime > 0.6) this.mode = 'chase';
+      return;
+    }
+    if (this.mode === 'tackle') {
+      this.turnToward(sense.player.x, sense.player.z, 1, true);
+      input.forward = true; input.slideHeld = true;
+      if (this.modeTime > 0.8 || dist > 9) this.mode = 'chase';
+      if (!this.ground(p.x + b.velocity.x * 0.25, p.z + b.velocity.z * 0.25, sense, -0.3)) { input.slideHeld = false; input.forward = false; this.mode = 'chase'; }
+      return;
+    }
+    // Chase: face the player when close (to pulse), else the goal.
+    if (sense.playerAlive && dist < 6 && !sense.core && !leave && !onRamp && myZone === this.zoneOf(sense.player.x, sense.player.z, sense)) this.turnToward(sense.player.x, sense.player.z, 1, true);
+    else this.turnToward(gx, gz);
+    const toGoal = Math.hypot(gx - p.x, gz - p.z);
+    input.forward = run && toGoal > 0.8 && !(this.liningUp && speed > 5);
+    // Never off an edge on purpose: brake when the ground ahead runs out.
+    if (b.grounded) {
+      const look = Math.max(1.6, speed * 0.42), fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
+      const vx = speed > 1 ? b.velocity.x / speed : fx, vz = speed > 1 ? b.velocity.z / speed : fz;
+      if (!this.ground(p.x + fx * 1.4, p.z + fz * 1.4, sense, -0.35) || !this.ground(p.x + vx * look, p.z + vz * look, sense, -0.35)) input.forward = false;
+    }
+  }
+
+  private yawErr(tx: number, tz: number): number {
+    const p = this.body.position, want = Math.atan2(-(tx - p.x), -(tz - p.z));
+    let d = want - this.body.yaw;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+  private turnToward(tx: number, tz: number, rateScale = 1, aim = false): void { this.turn(this.yawErr(tx, tz) + (aim ? this.aimErr : 0), rateScale); }
+  private turnTo(yaw: number): void { let d = yaw - this.body.yaw; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; this.turn(d, 1); }
+  private turn(d: number, rateScale: number): void { const m = this.profile.turnRate * rateScale * DT; this.body.yaw += Math.max(-m, Math.min(m, d)); }
+}

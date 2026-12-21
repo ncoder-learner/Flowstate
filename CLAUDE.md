@@ -23,9 +23,11 @@ Product rules (plan §3, summarized):
 
 ## Current phase
 
-**Phase 1: The Run.** Mirrored race course with crossing paths, one bot opponent (Easy/Normal/Hard)
-on the other side, finish order and lead time. Launched from SHOWDOWN at the top of the main menu.
-Gate to Phase 2: the owner says racing the bot is tense and close.
+**Phase 2: The Arena.** The race ends in a five-zone arena on four levels (src/game/arena): a
+kinetic pulse, dash hits and slide-tackles (knockback only), a 2 s respawn after a knock-off, zones
+breaking over 90 s with clear warnings, a sudden-death core, and a bot fighter (Easy/Normal/Hard).
+Most knock-offs wins for now. ARENA PRACTICE in the menu skips the race. Gate to Phase 2.5: the
+owner says knocking each other off feels great.
 
 Build strictly one phase at a time in plan §5 order. At the end of each phase: stop, report
 (Code implemented / Build and CI verified / Browser tested / Quest: paused / Known issues), wait for
