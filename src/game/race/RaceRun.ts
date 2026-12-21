@@ -92,6 +92,7 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
   host.placePlayer(start, A.start.yaw);
   if (host.pads) for (const p of course.pads) host.pads.push(p);
   const bot = new RaceBot(course.layout, B, difficulty, [...course.collidersFor('B'), ...arena.boxes], [...course.ramps, ...arena.ramps], course.pads, Math.floor(Math.random() * 1e6) + 1);
+  bot.body.beam = course.beams.B;
   // Rival runner: crimson capsule, visor, halo, name tag.
   const rivalMesh = new THREE.Group();
   const rivalBody = new THREE.Mesh(rivalGeometry.body, rivalMaterial.body);
@@ -379,12 +380,12 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
  * the fight starts in the arena. The race result shows as the fight's intro banner.
  */
 /** Arena practice: skip the race and go straight to the fight. */
-export function skipToArena(run: RaceRun, host: GauntletHost): void {
+export function skipToArena(run: RaceRun, host: GauntletHost, dummy = false): void {
   run.state = 'done'; run.resultShown = true;
-  beginFight(run, host, 'ARENA PRACTICE · NO RACE', 'Arena practice (no race).');
+  beginFight(run, host, dummy ? 'TRAINING DUMMY' : 'ARENA PRACTICE · NO RACE', dummy ? 'Training dummy.' : 'Arena practice (no race).', dummy);
 }
 
-function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practiceDetail = ''): void {
+function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practiceDetail = '', dummy = false): void {
   const course = run.course;
   const gone = new Set([...course.colliders, ...course.blockers.A]);
   for (let i = host.colliders.length - 1; i >= 0; i--) if (gone.has(host.colliders[i])) host.colliders.splice(i, 1);
@@ -395,7 +396,13 @@ function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practic
   const o = raceOutcome(run), fmt = (t: number) => t >= 0 ? t.toFixed(2) + ' s' : 'DNF';
   const line = o.playerFirst ? 'YOU WON THE RUN · +' + o.lead.toFixed(2) + ' S' : 'RIVAL WON THE RUN · +' + o.lead.toFixed(2) + ' S';
   const detail = 'Race: you ' + fmt(o.playerTime) + ', rival ' + fmt(o.rivalTime) + (run.rivalProjected ? ' (its run, played out to the line)' : '') + '.';
-  run.fight = startArenaFight(host as ArenaHost, run.arena, run.difficulty, run.rivalMesh, run.rivalBody, practiceLine || line, practiceDetail || detail);
+  if (dummy) {
+    // The rival's board reads TRAINING DUMMY.
+    for (const c of run.rivalMesh.children) if (c instanceof THREE.Sprite) c.visible = false;
+    const label = makeLabel('TRAINING DUMMY', '#ff3d6e');
+    if (label) { label.position.y = 1.25; label.scale.set(2.2, 0.55, 1); run.rivalMesh.add(label); run.disposables.push(label.material.map!, label.material); }
+  }
+  run.fight = startArenaFight(host as ArenaHost, run.arena, run.difficulty, run.rivalMesh, run.rivalBody, practiceLine || line, practiceDetail || detail, { dummy });
 }
 
 export interface RaceOutcome { playerFirst: boolean; lead: number; playerTime: number; rivalTime: number }
@@ -408,10 +415,10 @@ export function raceOutcome(run: RaceRun): RaceOutcome {
 
 /** Race bar (place, both runners on one track, gap) and the big countdown, written into one reused object. */
 /** goal: the big line under the countdown (what to do), empty once the race is under way. */
-export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string; cue: RaceCue; goal: string }
+export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string; cue: RaceCue; goal: string; prompt: string; promptHot: boolean; card: boolean }
 export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
   if (run.fight) { arenaBar(run.fight, out); out.cue = ''; return out; }
-  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue;
+  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false;
   out.count = run.state === 'ready' ? 'CLICK TO START' : run.state === 'countdown' ? String(Math.max(1, Math.ceil(run.countdown))) : run.state === 'racing' && run.time < 0.8 ? 'GO' : '';
   out.goal = run.state === 'ready' || run.state === 'countdown' || (run.state === 'racing' && run.time < 1.5) ? 'BEAT YOUR RIVAL TO THE ARENA' : '';
   const p = run.player, r = run.rival;

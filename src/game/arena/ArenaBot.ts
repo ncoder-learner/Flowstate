@@ -24,7 +24,7 @@ import { groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZ
 
 const DT = 1 / 120, EYE = 1.7;
 
-interface FightProfile {
+export interface FightProfile {
   /** Seconds between noticing and acting (re-decides this often). */
   reaction: number;
   /** Aim error (rad) on pulses and dashes. */
@@ -40,11 +40,13 @@ interface FightProfile {
   centreBias: number;
   /** Chance per decision to stand still for a moment. */
   idle: number;
+  /** Chance a pulse is thrown early, from too far out (a wasted pulse). */
+  sloppy: number;
 }
-const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
-  easy: { reaction: 0.55, aim: 0.4, pulseRange: 3.6, pulseChance: 0.45, dodge: 0, dashAttack: 0, tackle: 0, recoverDash: 0.5, turnRate: 4, centreBias: 0, idle: 0.2 },
-  normal: { reaction: 0.3, aim: 0.2, pulseRange: 4.4, pulseChance: 0.8, dodge: 0.35, dashAttack: 0.3, tackle: 0.25, recoverDash: 0.9, turnRate: 6, centreBias: 0.5, idle: 0.04 },
-  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0 },
+export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
+  easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35 },
+  normal: { reaction: 0.36, aim: 0.28, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.2 },
+  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0 },
 };
 
 /** What the bot sees each tick (filled by the fight, one reused object). */
@@ -84,9 +86,9 @@ export class ArenaBot {
   /** Heading for a ramp's line-up point (arrive slowly enough to turn onto it). */
   private liningUp = false;
 
-  constructor(private readonly layout: ArenaLayout, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], seed = 1) {
+  constructor(private readonly layout: ArenaLayout, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], seed = 1, profile?: FightProfile) {
     this.body = new RacerBody(colliders, ramps, []);
-    this.profile = FIGHT_PROFILES[difficulty];
+    this.profile = profile ?? FIGHT_PROFILES[difficulty];
     this.rng = seed * 4241 + 7;
   }
 
@@ -250,6 +252,9 @@ export class ArenaBot {
       }
       if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
         this.pulseDelay = P.reaction * 0.5;
+      // A sloppy fighter throws pulses from too far out and wastes the cooldown.
+      else if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist > P.pulseRange + 0.5 && dist < P.pulseRange + 3.5 && this.rand() < P.sloppy * 0.5)
+        this.pulseDelay = 0.05;
     }
     if (this.pulseDelay >= 0) { this.pulseDelay -= DT; if (this.pulseDelay < 0) this.wantPulse = true; }
     // Dodge a charging pulse or an incoming dash.

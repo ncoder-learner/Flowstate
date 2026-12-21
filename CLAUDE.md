@@ -26,7 +26,8 @@ Product rules (plan §3, summarized):
 **Phase 2: The Arena.** The race ends in a five-zone arena on four levels (src/game/arena): a
 kinetic pulse, dash hits and slide-tackles (knockback only), a 2 s respawn after a knock-off, zones
 breaking over 90 s with clear warnings, a sudden-death core, and a bot fighter (Easy/Normal/Hard).
-Most knock-offs wins for now. ARENA PRACTICE in the menu skips the race. Gate to Phase 2.5: the
+Most knock-offs wins for now. A match is one round (race, fight, result, REMATCH); no best of 3.
+ARENA PRACTICE in the menu skips the race; TRAINING DUMMY teaches the moves (pulse is Q or left click). Gate to Phase 2.5: the
 owner says knocking each other off feels great.
 
 Build strictly one phase at a time in plan §5 order. At the end of each phase: stop, report

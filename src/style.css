@@ -417,3 +417,12 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .race-hud[data-cue="overtaken"] span{color:#ff3d6e}
 .race-hud[data-cue="lead"]{border-color:#3fd0f2;box-shadow:0 0 22px rgba(63,208,242,.55)}
 .race-hud[data-cue="lead"] span{color:#3fd0f2}
+.arena-prompt{position:absolute;top:66%;left:50%;transform:translateX(-50%);padding:6px 16px;border:1px solid rgba(63,208,242,.55);border-radius:6px;background:rgba(6,14,24,.62);font:800 22px/1.1 'Barlow Condensed',sans-serif;letter-spacing:.12em;color:#bff3ff;text-shadow:0 2px 8px #000;pointer-events:none;white-space:nowrap}
+.arena-prompt.hot{border-color:rgba(225,116,48,.85);color:#ffd2b4;box-shadow:0 0 18px rgba(225,116,48,.35)}
+.arena-card{position:absolute;top:168px;left:50%;transform:translateX(-50%);width:min(92vw,560px);padding:12px 20px;border:1px solid rgba(63,208,242,.45);border-radius:12px;background:rgba(6,12,22,.82);color:#e9f6ff;pointer-events:none;font-family:'Barlow Condensed',sans-serif}
+.arena-card>b{display:block;margin-bottom:6px;font-size:23px;letter-spacing:.12em}
+.arena-card>div{display:flex;align-items:center;gap:8px;margin:5px 0}
+.arena-card kbd{min-width:34px;padding:4px 8px;border:1px solid rgba(255,255,255,.45);border-radius:5px;background:rgba(255,255,255,.08);font:800 15px/1 'Barlow Condensed',sans-serif;text-align:center;letter-spacing:.06em}
+.arena-card span{margin-left:8px;font-size:19px;font-weight:800;letter-spacing:.08em}
+.arena-card small{display:block;font-size:14px;font-weight:500;letter-spacing:.02em;color:#9fb8c8}
+.arena-card p{margin:8px 0 0;font-size:15px;color:#ffb98c}

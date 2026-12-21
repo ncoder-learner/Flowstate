@@ -27,10 +27,10 @@ import * as THREE from 'three';
 import { FEEL } from '../../config';
 import { airSpeedStep, groundSpeedStep, MOMENTUM, normalLandingSpeed, skillGain, slideEntrySpeed, type RampSurface } from '../Momentum';
 import { flight, sendReach, slideRunup, takeoff } from '../duel/GauntletLimits';
-import { applyPad, moveWithCollision, padUnder, standBlocked, type MoveResult, type MoverState, type SpeedPad } from '../MoveCollide';
+import { applyPad, holdBeam, jumpRoom, moveWithCollision, padUnder, standBlocked, type EnergyBeam, type MoveResult, type MoverState, type SpeedPad } from '../MoveCollide';
 import type { RaceDeck, RaceHalf, RaceLayout, RaceLink, RaceRamp, RaceSlot } from './RaceCourse';
-import { bestDriftPlan, padPlan, type Barrier } from './RaceLimits';
-import { flightBarriers } from './RaceCourse';
+import { bestDriftPlan, padPlan, slideOffPlan, type Barrier } from './RaceLimits';
+import { BAR_PAST, flightBarriers } from './RaceCourse';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 /** 'beginner' is the checker's yardstick, not a menu option: the blue line run cleanly at a human pace. */
@@ -61,6 +61,10 @@ export class RacerBody {
   private lastPad = '';
   /** Set for one tick when a pad fires (for sounds). */
   padFired: SpeedPad | null = null;
+  /** This runner's energy beam (race), held only after a late dash. */
+  beam: EnergyBeam | null = null;
+  /** Air-dashed since leaving the ground (the energy beam holds only then). */
+  dashedInAir = false;
   constructor(private readonly colliders: THREE.Box3[], private readonly ramps: RampSurface[], private readonly pads: SpeedPad[] = []) {}
 
   place(x: number, eyeY: number, z: number, yaw: number): void {
@@ -83,7 +87,7 @@ export class RacerBody {
     if (this.grounded || this.dashCooldown > 0 || this.energy < FEEL.airDashAbilityCost) return false;
     const v = this.velocity, from = Math.hypot(v.x, v.z), speed = Math.min(MOMENTUM.hardCeiling, from + skillGain(MOMENTUM.dashBoost, from));
     v.x = -Math.sin(this.yaw) * speed; v.z = -Math.cos(this.yaw) * speed; v.y = Math.max(v.y, FEEL.airDashVertical);
-    this.energy -= FEEL.airDashAbilityCost; this.dashCooldown = FEEL.airDashCooldown; this.dashCarry = FEEL.airDashCarryTime;
+    this.energy -= FEEL.airDashAbilityCost; this.dashCooldown = FEEL.airDashCooldown; this.dashCarry = FEEL.airDashCarryTime; this.dashedInAir = true;
     return true;
   }
 
@@ -99,10 +103,10 @@ export class RacerBody {
       this.sliding = true; const k = slideEntrySpeed(hs, runMax) / hs; v.x *= k; v.z *= k;
     }
     if (this.sliding && (!input.slideHeld || hs < MOMENTUM.slideEndSpeed || (!this.grounded && this.coyote <= 0))) {
-      // Under a slot you cannot stand up: the slide goes on, at a crawl at least.
-      if (this.grounded && standBlocked(this.colliders, p)) {
+      // Under a slot (or the big drop's bar, falling off its lip) you cannot stand up: the slide goes on, on the ground at a crawl at least.
+      if (standBlocked(this.colliders, p)) {
         const min = MOMENTUM.slideEndSpeed + 0.5;
-        if (hs < min) { if (hs > 0.01) { v.x *= min / hs; v.z *= min / hs; } else { v.x = -Math.sin(this.yaw) * min; v.z = -Math.cos(this.yaw) * min; } }
+        if (this.grounded && hs < min) { if (hs > 0.01) { v.x *= min / hs; v.z *= min / hs; } else { v.x = -Math.sin(this.yaw) * min; v.z = -Math.cos(this.yaw) * min; } }
       } else { this.sliding = false; this.slideCooldown = 0.2; }
     }
     if (this.slideCooldown > 0) this.slideCooldown = Math.max(0, this.slideCooldown - dt);
@@ -127,7 +131,7 @@ export class RacerBody {
       }
     }
     if (!this.grounded) v.y -= MOMENTUM.gravity * (this.dashCarry > FEEL.airDashCarryTime - FEEL.airDashGlideTime ? FEEL.airDashGlideGravity : 1) * dt;
-    if (this.jumpBuffer > 0 && (this.grounded || this.coyote > 0 || this.airJumps > 0)) {
+    if (this.jumpBuffer > 0 && (this.grounded || this.coyote > 0 || this.airJumps > 0) && jumpRoom(this.colliders, p, this.sliding)) {
       const airJump = !(this.grounded || this.coyote > 0);
       v.y = this.sliding ? MOMENTUM.slideJumpVy : airJump ? MOMENTUM.airJumpVy : MOMENTUM.jumpVy;
       if (airJump) this.airJumps--; else this.airJumps = 1;
@@ -135,6 +139,8 @@ export class RacerBody {
       this.grounded = false; this.coyote = 0; this.jumpBuffer = 0;
     }
     // Horizontal movement: the shared collision rules.
+    if (this.grounded) this.dashedInAir = false;
+    if (this.beam) holdBeam(this.beam, p, this.grounded, this.dashedInAir);
     this.mover.grounded = this.grounded; this.mover.coyote = this.coyote; this.mover.sliding = this.sliding;
     moveWithCollision(this.colliders, p, v, dt, this.mover, this.moved);
     this.sliding = this.mover.sliding;
@@ -217,17 +223,21 @@ const PROFILES: Record<BotProfileName, Profile> = {
   hard: { fastChance: [1, 1, 1, 1, 1, 1], fumble: 0.03, perfect: 0.85, takeoff: [0.2, 0.5], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0.025, reaction: [0.18, 0.3], slideHubs: true, turnRate: 8 },
 };
 
-type Plan = { airAt: number; dashAt: number };
+type Plan = { airAt: number; dashAt: number; air2At?: number };
 const TIMES: number[] = [];
 for (let t = 0.05; t <= 2.0; t += 0.03) TIMES.push(t);
 
-/** Middle of the widest landing window (air jump at a fixed time, dash time varied; or no dash). */
-function planSend(v: number, vy: number, gap: number, dh: number, depth: number, offset: number): Plan | null {
+/**
+ * Middle of the widest landing window (air jump at a fixed time, dash time varied; or no dash).
+ * `needDash` (the energy beam): only plans with a dash.
+ */
+function planSend(v: number, vy: number, gap: number, dh: number, depth: number, offset: number, needDash = false): Plan | null {
   let best: Plan | null = null, bestWidth = 0;
+  const lands = (p: Plan) => (!needDash || p.dashAt >= 0) && flight({ v, vy, ...p }, gap, dh, depth, offset).outcome === 'ok';
   const consider = (values: number[], make: (x: number) => Plan) => {
     let run = 0, start = 0;
     for (let i = 0; i <= values.length; i++) {
-      const okHere = i < values.length && flight({ v, vy, ...make(values[i]) }, gap, dh, depth, offset).outcome === 'ok';
+      const okHere = i < values.length && lands(make(values[i]));
       if (okHere) { if (run === 0) start = i; run++; }
       if (!okHere && run > 0) {
         const width = run * 0.03;
@@ -239,7 +249,7 @@ function planSend(v: number, vy: number, gap: number, dh: number, depth: number,
   for (const a of [0.15, 0.25, 0.35, 0.45, 0.55, 0.7, 0.85, 1.0]) consider(TIMES.filter(d => d >= a), d => ({ airAt: a, dashAt: d }));
   consider(TIMES, d => ({ airAt: -1, dashAt: d }));
   consider(TIMES, a => ({ airAt: a, dashAt: -1 }));
-  if (flight({ v, vy, airAt: -1, dashAt: -1 }, gap, dh, depth, offset).outcome === 'ok' && bestWidth < 0.3) best = { airAt: -1, dashAt: -1 };
+  if (!needDash && flight({ v, vy, airAt: -1, dashAt: -1 }, gap, dh, depth, offset).outcome === 'ok' && bestWidth < 0.3) best = { airAt: -1, dashAt: -1 };
   return best;
 }
 
@@ -251,7 +261,7 @@ export class RaceBot {
   private path: RaceLink[] = [];
   private index = 0;
   private accumulator = 0;
-  private air: { t: number; plan: Plan | null; airDone: boolean; dashDone: boolean; perfect: boolean; link: RaceLink; aimLat?: number; aimAlong?: number } | null = null;
+  private air: { t: number; plan: Plan | null; airDone: boolean; air2Done?: boolean; dashDone: boolean; perfect: boolean; link: RaceLink; aimLat?: number; aimAlong?: number } | null = null;
   private readonly slots: RaceSlot[];
   /** Walls each drift send can meet, in that send's frame (lateral from the lip's lane centre). */
   private readonly barriers = new Map<RaceLink, Barrier[]>();
@@ -372,7 +382,7 @@ export class RaceBot {
         const to = this.decks.get(k.to)!, pad = b.padFired;
         const padAt = k.axis === 'z' ? (pad.minZ + pad.maxZ) / 2 : (pad.minX + pad.maxX) / 2;
         const face = Math.abs(this.nearEdge(to, k) - this.along(k.axis)), rise = to.top - pad.top, depth = this.span(to, k.axis)[1] - this.span(to, k.axis)[0];
-        const v = Math.max(0, Math.hypot(b.velocity.x, b.velocity.z) - MOMENTUM.padLaunchPush);
+        const v = Math.hypot(b.velocity.x, b.velocity.z);
         // LAUNCH · DASH blocks: dash at the top of the arc (the plan's middle of the widest window).
         const plan = padPlan(v, face, rise, depth, k.combo === 'pad-dash');
         void padAt;
@@ -449,10 +459,13 @@ export class RaceBot {
 
     // Airborne: air jump, dash, perfect landing.
     if (!b.grounded) {
+      // Slid off the big drop's lip: plan the two air jumps and the dash from the speed it left with.
+      if (!this.air && k.move === 'send' && k.combo === 'slide-off' && (this.along(k.axis) - this.farEdge(this.decks.get(k.from)!, k)) * k.dir > 0) this.slideOff(k);
       if (this.air) {
         this.air.t += DT;
         const plan = this.air.plan;
         if (plan && !this.air.airDone && plan.airAt >= 0 && this.air.t >= plan.airAt) { input.jumpPress = true; this.air.airDone = true; }
+        else if (plan && plan.air2At !== undefined && !this.air.air2Done && this.air.t >= plan.air2At) { input.jumpPress = true; this.air.air2Done = true; }
         if (plan && !this.air.dashDone && plan.dashAt >= 0 && this.air.t >= plan.dashAt) { input.dash = true; this.air.dashDone = true; b.dash(); input.dash = false; }
         if (this.air.perfect && b.velocity.y < 0 && b.airTime > 0.25) {
           const target = this.decks.get(this.air.link.to)!, h = b.position.y - EYE - target.top;
@@ -461,7 +474,7 @@ export class RaceBot {
         }
       }
       // Unplanned air (a hop off the bottom of a chute): keep holding Slide on the orange line, as a player would.
-      input.slideHeld = this.air ? input.slidePress || (b.pressAge < 0.2 && this.wantsSlideAfterLanding()) : fastLink;
+      input.slideHeld = this.air ? input.slidePress || (b.pressAge < 0.2 && this.wantsSlideAfterLanding()) || this.air.link.combo === 'slide-off' : fastLink;
       return;
     }
 
@@ -483,14 +496,17 @@ export class RaceBot {
         // A slide barely steers: hold it only while the drift it carries stays inside the chute to the lip.
         const left = chute ? Math.abs(chute.sB - this.along(k.axis)) + 3 : 0;
         const drift = Math.abs(this.lat(k.axis) + latVel * left / Math.max(speed, 1) - lane);
-        input.slideHeld = (onRamp && latErr < laneHalf - (b.sliding ? 0.3 : 0.7) && drift < laneHalf - 0.6) || (aligned && toEdge < 2.5) || (this.profile.slideHubs && latErr < 2 && speed > 14 && from.id !== 'crossing');
+        // Into the big drop's lip: stay low the whole way (the bar is over its far end).
+        const intoBar = this.path[this.index + 1]?.combo === 'slide-off';
+        input.slideHeld = intoBar || (onRamp && latErr < laneHalf - (b.sliding ? 0.3 : 0.7) && drift < laneHalf - 0.6) || (aligned && toEdge < 2.5) || (this.profile.slideHubs && latErr < 2 && speed > 14 && from.id !== 'crossing');
         // Too slow for a chain send (a missed perfect landing): bail out sideways to the blue line, like a player would.
         const need = this.chainNeed.get(k.from);
         if (need !== undefined && onFrom && !b.sliding && speed < need) this.bail(k.from);
         else if (need !== undefined && onFrom && b.sliding && speed < need - 0.5 && toEdge > 4) this.bail(k.from);
       } else if (k.move === 'send') {
         input.slideHeld = true;
-        if (onFrom && toEdge < 0.5) this.launch(k, toEdge);
+        // SLIDE OFF: no jump at the lip (the bar is over it): slide straight off.
+        if (onFrom && toEdge < 0.5 && k.combo !== 'slide-off') this.launch(k, toEdge);
       }
     } else if (k.move === 'sprint' || k.move === 'walk') {
       if (onFrom) {
@@ -530,6 +546,20 @@ export class RaceBot {
     return !!next && next.line === 'fast' && this.profile.slideHubs && next.from !== 'crossing';
   }
 
+  /** Just slid off link k's lip: plan jump, jump, dash (with the profile's timing noise). */
+  private slideOff(k: RaceLink): void {
+    const b = this.body, from = this.decks.get(k.from)!, to = this.decks.get(k.to)!;
+    const hs = Math.hypot(b.velocity.x, b.velocity.z);
+    const past = Math.max(0, (this.along(k.axis) - this.farEdge(from, k)) * k.dir);
+    const gap = Math.max(0, (this.nearEdge(to, k) - this.farEdge(from, k)) * k.dir) - past;
+    const dh = to.top - from.top, depth = this.span(to, k.axis)[1] - this.span(to, k.axis)[0];
+    const p = slideOffPlan(hs, gap, dh, depth, Math.max(0, BAR_PAST - past));
+    let plan: Plan | null = p ? { airAt: p.a, air2At: p.b, dashAt: p.d } : { airAt: 0.3, air2At: 0.7, dashAt: 1.0 };
+    const noise = this.rand() < this.profile.fumble ? 0.14 : this.profile.timingNoise;
+    if (noise > 0 && plan) { const n = this.gauss() * noise; plan = { airAt: plan.airAt + Math.max(0, n), air2At: (plan.air2At ?? 0) + n, dashAt: plan.dashAt + n }; }
+    this.air = { t: 0, plan, airDone: false, air2Done: false, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k };
+  }
+
   /** Take off on link k (`offset` metres before its edge) and plan the air moves. */
   private launch(k: RaceLink, offset: number): void {
     const b = this.body, input = this.input;
@@ -552,7 +582,7 @@ export class RaceBot {
         const best = bestDriftPlan(t.v, t.vy, gap, dh, depth, rel(aim), Math.min(rel(d0), rel(d1)), Math.max(rel(d0), rel(d1)), this.profile.turnRate, Math.max(0, offset), walls);
         plan = best.plan;
         aimLat = aim; aimAlong = this.nearEdge(to, k) + sgn * depth / 2;
-      } else plan = planSend(t.v, t.vy, gap, dh, depth, Math.max(0, offset));
+      } else plan = planSend(t.v, t.vy, gap, dh, depth, Math.max(0, offset), k.combo === 'beam-dash');
       if (plan) {
         const fumble = this.rand() < this.profile.fumble;
         const noise = (fumble ? 0.14 : this.profile.timingNoise);

@@ -36,7 +36,7 @@
  */
 import * as THREE from 'three';
 import type { RampSurface } from '../Momentum';
-import type { SpeedPad } from '../MoveCollide';
+import type { EnergyBeam, SpeedPad } from '../MoveCollide';
 import type { Barrier } from './RaceLimits';
 import type { Move } from '../duel/GauntletLimits';
 import { Batch, GEO, MAT } from '../duel/GauntletCourse';
@@ -48,7 +48,7 @@ export type Axis = 'x' | 'z';
 export type RaceDeckKind = 'main' | 'safe' | 'risk' | 'arena';
 export type RaceMove = Move | 'run' | 'pad';
 /** The one combo each orange section asks for (checked by the course checker, shown on its sign). */
-export type RaceCombo = 'kit' | 'slot-jump' | 'pad-dash' | 'drift' | 'steer' | 'bottom-jump' | 'beam-dash' | 'drop';
+export type RaceCombo = 'kit' | 'slot-jump' | 'pad-dash' | 'drift' | 'steer' | 'bottom-jump' | 'beam-dash' | 'slide-off';
 export interface RaceDeck { id: string; side: Owner; section: number; kind: RaceDeckKind; x0: number; x1: number; z0: number; z1: number; top: number; thickness: number }
 /** A slope along `axis`: top is yA where that world coordinate is sA, yB where it is sB; lat0..lat1 is the other coordinate. */
 export interface RaceRamp { id: string; side: Owner; section: number; kind: 'safe' | 'risk'; axis: Axis; lat0: number; lat1: number; sA: number; yA: number; sB: number; yB: number }
@@ -113,6 +113,10 @@ export const NEEDLE_WIDTH = 1.75;
 export const RACE_BUMP_RADIUS = 1.1;
 /** The final beam's width: narrow enough that the landing needs lining up. */
 export const BEAM_WIDTH = 2.4;
+/** The big drop's bar: from BAR_BEFORE m before the lip's edge to BAR_PAST m out over the drop. */
+export const BAR_BEFORE = 2.5, BAR_PAST = 5;
+/** The energy beam decks (the final send's landing). */
+export const BEAM_DECK = { A: 'A_beam6', B: 'B_beam6' } as const;
 const CHANNEL_WALL_HEIGHT = 1.4, GATE_WALL_HEIGHT = 6.5;
 /** Barrier top above the surface it guards: higher than a jump plus an air jump (~5.3 m). */
 export const BARRIER_HEIGHT = 7.5;
@@ -168,8 +172,8 @@ function buildSideA() {
   const hub = (id: string, section: number, f: Frame, sNear: number, top: number, length = HUB_LENGTH) =>
     addDeck(id, section, 'main', f, [-HUB_HALF, HUB_HALF], sNear, sNear + length, top);
   const sign = (f: Frame, u: number, s: number, y: number, kind: SignKind, text?: string) => { const p = point(f, u, s); signs.push({ ...p, y, yaw: yawOf(f.axis, f.dir), kind, ...(text ? { text } : {}) }); };
-  const addSlot = (id: string, section: number, f: Frame, u: Lane, s: number, top: number, side: Owner = 'A') => {
-    const r = box(rect(f, u[0] - 1, u[1] + 1, s, s + 1));
+  const addSlot = (id: string, section: number, f: Frame, u: Lane, s: number, top: number, side: Owner = 'A', depth = 1) => {
+    const r = box(rect(f, u[0] - 1, u[1] + 1, s, s + depth));
     slots.push({ id, side, section, axis: f.axis, a0: f.axis === 'z' ? r.z0 : r.x0, a1: f.axis === 'z' ? r.z1 : r.x1, lat0: f.axis === 'z' ? r.x0 : r.z0, lat1: f.axis === 'z' ? r.x1 : r.z1, top });
   };
   const addPad = (id: string, kind: 'boost' | 'launch', section: number, f: Frame, u: Lane, s0: number, s1: number, top: number) => {
@@ -192,7 +196,7 @@ function buildSideA() {
   };
   const COMBO_TEXT: Record<RaceCombo, string> = {
     kit: 'JUMP · JUMP · DASH', 'slot-jump': 'SLIDE UNDER · JUMP', 'pad-dash': 'LAUNCH · DASH', drift: 'DASH ACROSS',
-    steer: 'STEER TO THE NEEDLE', 'bottom-jump': 'JUMP AT THE BOTTOM', 'beam-dash': 'DASH LATE · BEAM', drop: 'BIG DROP · DASH',
+    steer: 'STEER TO THE NEEDLE', 'bottom-jump': 'JUMP AT THE BOTTOM', 'beam-dash': 'DASH LATE · BEAM', 'slide-off': 'SLIDE OFF · JUMP · JUMP · DASH',
   };
   const send = (o: ReturnType<typeof orange>, toId: string, note: string, combo: RaceCombo, drift?: number) => {
     links.push({ from: o.lip.id, to: toId, move: 'send', line: 'fast', section: o.section, axis: o.f.axis, dir: o.f.dir, runup: [o.chuteId, o.lip.id], note, combo, ...(drift !== undefined ? { drift } : {}) });
@@ -266,7 +270,7 @@ function buildSideA() {
   gate('A_hub2', f1, o2.sLand, o2.yLand, 0, HUB_HALF + 0.6);
 
   // 03 THE CLIMB: up onto the tower (launch pad / hop-ups), then down onto the crossing.
-  sectionMeta.push({ name: 'THE CLIMB', hint: 'FAST: hit the LAUNCH pad and DASH at the top of the arc to reach the tower · SAFE: hop up the stairs · then the big drop to the crossing' });
+  sectionMeta.push({ name: 'THE CLIMB', hint: 'FAST: hit the LAUNCH pad and DASH at the top of the arc to reach the tower · SAFE: hop up the stairs · then the big drop: SLIDE OFF under the bar (no room to jump), then JUMP · JUMP · DASH' });
   const s3 = o2.sLand + HUB_LENGTH, y3 = o2.yLand, rise = 4.8, climbLen = 4 * BLUE_GAP + 3 * 12, towerNear = s3 + climbLen, towerTop = y3 + rise, towerLen = 24;
   forkSign(f1, s3, y3);
   // The tower is a solid block down to the runway, so a short launch meets its face, not the void.
@@ -278,10 +282,13 @@ function buildSideA() {
   links.push({ from: 'A_run3', to: 'A_tower', move: 'pad', line: 'fast', section: 2, axis: f1.axis, dir: f1.dir, via: 'A_pad3', note: 'launch pad, dash onto the tower', combo: 'pad-dash' });
   blue('A_c3_', 2, f1, 'A_hub2', s3, y3, 'A_tower', towerNear, towerTop, [{ kind: 'gap', drop: -1.2 }, { kind: 'gap', drop: -1.2 }, { kind: 'gap', drop: -1.2 }, { kind: 'gap', drop: -1.2 }]);
   const s3b = towerNear + towerLen;
-  const o3 = orange('A_o3', 2, f1, 'A_tower', s3b, towerTop, { drop: 18, length: 46, gap: 62, dh: -8 });
+  const o3 = orange('A_o3', 2, f1, 'A_tower', s3b, towerTop, { drop: 18, length: 46, gap: 73, dh: -8 });
   const crossTop = o3.yLand, crossNear = o3.sLand;
   addDeck('crossing', 3, 'main', f1, CROSS_U, crossNear, crossNear + CROSS_DEPTH, crossTop, 'shared');
-  send(o3, 'crossing', 'the big drop onto the crossing', 'drop');
+  // The bar over the lip, running BAR_PAST m out over the drop: no jump under it (no room), so the
+  // send is SLIDE OFF (fall off the lip under the bar), then jump, jump, dash.
+  addSlot('A_bar3', 2, f1, ORANGE_U, o3.sLip - BAR_BEFORE, o3.yLip, 'A', BAR_BEFORE + BAR_PAST);
+  send(o3, 'crossing', 'the big drop: slide off under the bar, then jump, jump, dash', 'slide-off');
   blue('A_b3_', 2, f1, 'A_tower', s3b, towerTop, 'crossing', crossNear, crossTop, [{ kind: 'drop', drop: 4 }, { kind: 'drop', drop: 4 }, { kind: 'ramp', grade: 0.25 }, { kind: 'drop', drop: 4 }, { kind: 'drop', drop: 4 }]);
   // Crossing centre in world z (before the final shift that puts it on z = 0).
   const crossCentre = point(f1, (CROSS_U[0] + CROSS_U[1]) / 2, crossNear + CROSS_DEPTH / 2);
@@ -340,7 +347,7 @@ function buildSideA() {
   gate('hub5', f2, o5n.sLand, o5n.yLand, f2.latC + (-HUB_HALF + PLANE + 1) / 2, (PLANE + 1 + HUB_HALF) / 2 + 0.6);
 
   // 06 FINAL SEND into the arena.
-  sectionMeta.push({ name: 'FINAL SEND', hint: 'SAFE: step down into the arena · FAST: off the lip, DASH LATE in the fall onto the narrow BEAM, run it into the arena' });
+  sectionMeta.push({ name: 'FINAL SEND', hint: 'SAFE: step down into the arena · FAST: off the lip, DASH LATE in the fall onto the narrow energy BEAM (it only holds a runner who dashed), run it into the arena' });
   const s6 = o5n.sLand + HUB_LENGTH, y6 = o5n.yLand;
   forkSign(f2, s6, y6);
   const o6 = orange('A_o6', 5, f2, 'hub5', s6, y6, { drop: 12, length: 34, gap: 64, dh: -8 }, O6_U);
@@ -447,7 +454,7 @@ function buildLayout(): RaceLayout {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const d of decks) { minX = Math.min(minX, d.x0, d.x1); maxX = Math.max(maxX, d.x0, d.x1); minZ = Math.min(minZ, d.z0, d.z1); maxZ = Math.max(maxZ, d.z0, d.z1); }
   return {
-    id: 'race-v4-combos',
+    id: 'race-v5-bar-beam',
     decks, ramps, slots, walls, pads, halves: { A, B },
     arena: { x: a.arena.x, z: 0, top: a.arena.top, deck: 'arena', near: a.arena.near },
     crossing: { x: a.crossCentre.x, z: 0, deck: 'crossing' },
@@ -524,6 +531,8 @@ export interface RaceCourse {
   ramps: RampSurface[];
   /** Boost and launch pads the controller and the bot apply. */
   pads: SpeedPad[];
+  /** Each side's final energy beam (holds only a runner who dashed late: holdBeam). */
+  beams: Record<Side, EnergyBeam | null>;
   sky: THREE.Mesh;
   /** Recolour side A's gates so the next one reads brightest. */
   setNextGate(index: number): void;
@@ -572,6 +581,7 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
   root.name = 'FLOWSTATE_RACE';
   const colliders: THREE.Box3[] = [];
   const blockers: Record<Side, THREE.Box3[]> = { A: [], B: [] };
+  const beams: Record<Side, EnergyBeam | null> = { A: null, B: null };
   const meshes: THREE.InstancedMesh[] = [];
   const disposables: { dispose(): void }[] = [];
   const boxes = new Batch(GEO.box), cyls = new Batch(GEO.cyl);
@@ -583,6 +593,14 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
   for (const d of layout.decks) {
     const x = (d.x0 + d.x1) / 2, z = (d.z0 + d.z1) / 2, sx = Math.abs(d.x1 - d.x0), sz = Math.abs(d.z1 - d.z0), bottom = d.top - d.thickness;
     box3(d.x0, d.x1, bottom, d.top, d.z0, d.z1);
+    if (d.id === BEAM_DECK[d.side === 'B' ? 'B' : 'A']) {
+      // The energy beam: a bright cyan bar (it holds only a late dash), no deck top, no columns.
+      beams[d.side === 'B' ? 'B' : 'A'] = { box: colliders[colliders.length - 1], top: d.top, bottom };
+      const rivalBeam = d.side === 'B';
+      boxes.add(rivalBeam ? RIVAL.edgeDim : MAT.cyan, x, d.top - 0.2, z, sx, 0.4, sz);
+      if (!rivalBeam) boxes.add(MAT.orange, x, d.top + 0.012, z, sx > sz ? sx : 0.3, 0.03, sx > sz ? 0.3 : sz); // centre stripe
+      continue;
+    }
     // The arena's landing zone keeps its collider here (the race and its checker run onto it) but
     // src/game/arena draws it, with the rest of the arena, so it can break in the fight.
     if (d.kind === 'arena') continue;
@@ -885,6 +903,7 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
     collidersFor: (side: Side) => [...colliders, ...blockers[side]],
     ramps: layout.ramps.map(raceRampSurface),
     pads: layout.pads,
+    beams,
     setNextGate(next: number) {
       for (let g = 0; g <= gatesA; g++) {
         const color = g < next ? GATE_DONE : g === next ? GATE_NEXT : GATE_IDLE;

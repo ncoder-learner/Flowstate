@@ -4,10 +4,13 @@
  * ============================================================================
  * After the race, both runners fight in the arena: knockback only, no damage.
  *
- *   KINETIC PULSE  F or left click. 0.12 s charge, then a cone burst (5 m, 60°; anything
- *                  within 2.2 m is hit whatever the facing). 1.4 s cooldown.
- *   DASH HIT       C in the air into the rival: the fastest, strongest shove.
- *   SLIDE-TACKLE   slide into the rival at speed: pops them up and away.
+ *   KINETIC PULSE  Q or left click. 0.12 s charge, then a cone burst (5 m, 80°; anything
+ *                  within 2.2 m is hit whatever the facing). 1.4 s cooldown. Near an edge one
+ *                  clean pulse usually knocks the target off; mid-zone it shoves them toward one.
+ *   DASH HIT       C in the air into the rival: a fast, strong shove.
+ *   SLIDE-TACKLE   any slide into the rival at sprint speed or more (a wide 2.2 m reach): the
+ *                  strongest launch in the game, a real knock-off threat, but a missed tackle
+ *                  keeps sliding (high risk, high reward).
  *
  * Every hit: hit-stop, a heavy thud, desktop screen shake, a short stun (no steering, so
  * the knockback arc plays out) and the arc itself drawn in the air. Hits taken in quick
@@ -35,18 +38,24 @@ export interface ArenaHooks {
   isSliding?(): boolean;
   /** Seconds since the player's air dash started, or -1. */
   dashAge?(): number;
-  /** No steering for this long (knockback). */
-  stun?(seconds: number): void;
+  /** No steering for `seconds` (knockback) and no air dash for `dashLock` seconds. */
+  stun?(seconds: number, dashLock?: number): void;
   slowMo?(seconds: number): void;
   hitstop?(seconds: number): void;
+}
+export interface ArenaOptions {
+  /** Training dummy (ARENA PRACTICE): the rival stands still, no clock, no breaking zones. */
+  dummy?: boolean;
 }
 export type ArenaHost = GauntletHost & ArenaHooks;
 
 const EYE = 1.72;
-export const PULSE = { cooldown: 1.4, windup: 0.12, range: 5, cone: Math.cos(Math.PI / 6), close: 2.2, height: 2.4, push: 9, lift: 6.5 };
-const DASH_HIT = { maxAge: 0.35, radius: 1.5, height: 2.4, push: 13, lift: 6 };
-const TACKLE = { speed: 10.5, radius: 1.4, push: 8, lift: 10 };
-const HIT = { stun: 0.35, hitstop: 0.07, contactCooldown: 0.5, heatGain: 1, heatDecay: 0.15, heatScale: 0.25, heatMax: 4 };
+/** Knockback numbers (m/s of launch speed; the knock-off checks in scripts/arena-check.ts test them). */
+export const PULSE = { cooldown: 1.4, windup: 0.12, range: 5, cone: Math.cos(40 * Math.PI / 180), close: 2.2, height: 2.4, push: 15, lift: 3.5 };
+export const DASH_HIT = { maxAge: 0.35, radius: 1.6, height: 2.4, push: 15, lift: 5.5 };
+/** A slide at or above `speed` (sprint is 12.5; a slide starts above it) is a tackle. */
+export const TACKLE = { speed: 12, radius: 2.2, height: 1.6, push: 20, lift: 6.5 };
+export const HIT = { stun: 0.45, dashLock: 1.5, hitstop: 0.07, contactCooldown: 0.5, heatGain: 1, heatDecay: 0.15, heatScale: 0.25, heatMax: 4 };
 /** Knockback multiplier at full heat (four hits in quick succession). */
 export const HEAT_MAX_SCALE = 1 + HIT.heatScale * HIT.heatMax;
 const RESPAWN = 2.0, INVULN = 1.2, SELF_DESTRUCT_WINDOW = 4;
@@ -90,13 +99,16 @@ export interface ArenaFight {
   rivalFlash: number;
   disposables: { dispose(): void }[];
   coreY: number;
+  dummy: boolean;
+  /** Contextual prompt for the player (PULSE READY, RIVAL NEAR EDGE: PULSE...), written each tick. */
+  prompt: string; promptHot: boolean;
 }
 
 const ringGeometry = new THREE.TorusGeometry(1, 0.08, 6, 40);
 const ARC_POINTS = 40;
 const fwd = new THREE.Vector3(), dir = new THREE.Vector3();
 
-export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty: BotDifficulty, rivalMesh: THREE.Group, rivalBody: THREE.Mesh, raceLine: string, raceDetail: string): ArenaFight {
+export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty: BotDifficulty, rivalMesh: THREE.Group, rivalBody: THREE.Mesh, raceLine: string, raceDetail: string, options: ArenaOptions = {}): ArenaFight {
   const botColliders = [...course.boxes], botRamps = [...course.ramps];
   const bot = new ArenaBot(course.layout, difficulty, botColliders, botRamps, Math.floor(Math.random() * 1e6) + 1);
   const disposables: { dispose(): void }[] = [];
@@ -126,7 +138,9 @@ export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty
     banner: raceLine, bannerTime: INTRO,
     pulseFx: [pulse(0x3fd0f2), pulse(0xff3d6e)], arcFx: [arc(0x3fd0f2), arc(0xe17430)],
     rivalMesh, rivalBody, rivalFlash: 0, disposables, coreY: 0,
+    dummy: !!options.dummy, prompt: '', promptHot: false,
   };
+  if (fight.dummy) bot.frozen = true;
   fight.sense.broken = fight.broken; fight.sense.warn = fight.warn;
   placeAtSpawns(fight, host);
   host.note('ARENA // ' + raceLine);
@@ -171,7 +185,7 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
       if (fight.clock >= COUNTDOWN) {
         fight.state = 'fight'; fight.clock = 0;
         host.sound(880, .25, 'sine', .08); host.sound(110, .35, 'sawtooth', .05);
-        host.note('FIGHT // KNOCK YOUR RIVAL OFF · F OR CLICK = PULSE · DASH INTO THEM · SLIDE-TACKLE');
+        host.note(fight.dummy ? 'TRAINING DUMMY // Q OR CLICK = PULSE · C IN THE AIR = DASH HIT · SLIDE INTO IT = TACKLE' : 'FIGHT // KNOCK YOUR RIVAL OFF · Q OR CLICK = PULSE · DASH INTO THEM · SLIDE-TACKLE');
         fight.banner = 'FIGHT'; fight.bannerTime = 0.9;
       }
     }
@@ -193,7 +207,7 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   }
 
   // --- The clock, zone breaks, time-out ---
-  if (fight.state === 'fight') {
+  if (fight.state === 'fight' && !fight.dummy) {
     fight.time += dt;
     for (const z of L.zones) {
       if (fight.broken.has(z.id) || !isFinite(z.breaksAt)) continue;
@@ -261,6 +275,46 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   respawnTick(fight, host, dt, 0);
   respawnTick(fight, host, dt, 1);
   syncRivalMesh(fight, dt);
+  updatePrompt(fight, host);
+}
+
+/** The one most useful thing to press right now. */
+function updatePrompt(fight: ArenaFight, host: ArenaHost): void {
+  fight.prompt = ''; fight.promptHot = false;
+  const f = fight.player, pos = host.position, b = fight.bot.body, L = fight.course.layout;
+  if (!f.alive || fight.state === 'done') return;
+  const myZone = zoneUnder(fight, pos.x, pos.z);
+  if (myZone && fight.warn.has(myZone.id)) { fight.prompt = myZone.name + ' IS BREAKING: GET OFF'; fight.promptHot = true; return; }
+  if (fight.state === 'sudden' && fight.sense.core) { fight.prompt = 'TOUCH THE CORE IN THE CENTRE'; return; }
+  if (!fight.rival.alive) return;
+  const dx = b.position.x - pos.x, dz = b.position.z - pos.z, d = Math.hypot(dx, dz), dy = Math.abs(b.position.y - pos.y);
+  if (d > 12) return;
+  const yaw = host.getYaw(), fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const facing = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
+  const inPulse = d <= PULSE.range && dy <= PULSE.height && (d <= PULSE.close || facing >= PULSE.cone);
+  const ready = f.pulseCd <= 0 && f.windup < 0;
+  // Near an edge: no ground 3.5 m past the rival, straight away from you, and no zone to catch
+  // them further out (12 m): an inner edge with a terrace below is not a knock-off.
+  const ux = d > 0.1 ? dx / d : fx, uz = d > 0.1 ? dz / d : fz;
+  let nearEdge = true;
+  for (const m of EDGE_PROBE) if (groundAt(L, b.position.x + ux * m, b.position.z + uz * m, fight.broken, 0)) { nearEdge = false; break; }
+  const v = host.velocity, speed = Math.hypot(v.x, v.z), closing = d > 0.1 ? (v.x * dx + v.z * dz) / d : 0;
+  if (inPulse && ready && nearEdge) { fight.prompt = 'RIVAL NEAR EDGE: PULSE'; fight.promptHot = true; return; }
+  const grounded = host.isGrounded();
+  // Already sliding fast at them: the tackle is the move (ahead of the pulse prompt).
+  if (grounded && host.isSliding?.() && speed >= TACKLE.speed && closing > 6 && d < 9 && dy < TACKLE.height) { fight.prompt = 'TACKLE: HOLD THE SLIDE INTO THEM'; fight.promptHot = nearEdge; return; }
+  if (inPulse && ready) { fight.prompt = 'PULSE READY: Q / CLICK'; return; }
+  if (grounded && speed >= TACKLE.speed - 0.5 && closing > 6 && d < 9 && dy < TACKLE.height) { fight.prompt = (host.isSliding?.() ? 'TACKLE: HOLD THE SLIDE INTO THEM' : 'SLIDE INTO THEM: TACKLE (E / RIGHT CLICK)'); fight.promptHot = nearEdge; return; }
+  if (!grounded && d < 9 && d > 2 && facing > 0.8 && dy < DASH_HIT.height) { fight.prompt = 'C: DASH INTO THEM'; return; }
+  if (d <= PULSE.range + 1 && !ready) { fight.prompt = 'PULSE RECHARGING ' + f.pulseCd.toFixed(1) + 's'; return; }
+  if (d <= PULSE.range + 2 && ready && !inPulse) fight.prompt = 'FACE THEM TO PULSE';
+}
+
+const EDGE_PROBE = [3.5, 5, 6.5, 8, 9.5, 11, 12.5];
+
+function zoneUnder(fight: ArenaFight, x: number, z: number): ArenaZone | null {
+  for (const zn of fight.course.layout.zones) if (!fight.broken.has(zn.id) && x >= zn.x0 && x <= zn.x1 && z >= zn.z0 && z <= zn.z1) return zn;
+  return null;
 }
 
 function tickFighter(f: Fighter, dt: number): void {
@@ -356,7 +410,7 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
   const pSpeed = Math.hypot(pv.x, pv.z), bSpeed = Math.hypot(bv.x, bv.z);
   const botDash = fight.bot.dashAge();
   // Player on the rival.
-  if (fight.player.contactCd <= 0 && d < 2.2) {
+  if (fight.player.contactCd <= 0 && d < TACKLE.radius) {
     const pSlide = host.isSliding?.() ?? false;
     const closing = d > 0.01 ? (pv.x * dx + pv.z * dz) / d : pSpeed;
     if (playerDash >= 0 && playerDash < DASH_HIT.maxAge && d < DASH_HIT.radius && Math.abs(dy) < DASH_HIT.height && closing > 4) {
@@ -366,16 +420,16 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
       pv.x *= 0.35; pv.z *= 0.35;
       return;
     }
-    if (pSlide && pSpeed > TACKLE.speed && d < TACKLE.radius && Math.abs(dy) < 1.1 && closing > 4) {
+    if (pSlide && pSpeed >= TACKLE.speed && d < TACKLE.radius && Math.abs(dy) < TACKLE.height && closing > 2) {
       fight.player.contactCd = HIT.contactCooldown;
-      dir.set(pv.x, 0, pv.z).normalize();
+      dir.set(pv.x / pSpeed + dx / Math.max(d, 0.1), 0, pv.z / pSpeed + dz / Math.max(d, 0.1)).normalize();
       applyHit(fight, host, 1, dir, TACKLE.push, TACKLE.lift, 'SLIDE-TACKLE');
       pv.x *= 0.6; pv.z *= 0.6;
       return;
     }
   }
   // Rival on the player.
-  if (fight.rival.contactCd <= 0 && d < 2.2) {
+  if (fight.rival.contactCd <= 0 && d < TACKLE.radius) {
     const closing = d > 0.01 ? -(bv.x * dx + bv.z * dz) / d : bSpeed;
     if (botDash >= 0 && botDash < DASH_HIT.maxAge && d < DASH_HIT.radius && Math.abs(dy) < DASH_HIT.height && closing > 4) {
       fight.rival.contactCd = HIT.contactCooldown;
@@ -384,9 +438,9 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
       bv.x *= 0.35; bv.z *= 0.35;
       return;
     }
-    if (b.sliding && bSpeed > TACKLE.speed && d < TACKLE.radius && Math.abs(dy) < 1.1 && closing > 4) {
+    if (b.sliding && bSpeed >= TACKLE.speed && d < TACKLE.radius && Math.abs(dy) < TACKLE.height && closing > 2) {
       fight.rival.contactCd = HIT.contactCooldown;
-      dir.set(bv.x, 0, bv.z).normalize();
+      dir.set(bv.x / bSpeed - dx / Math.max(d, 0.1), 0, bv.z / bSpeed - dz / Math.max(d, 0.1)).normalize();
       applyHit(fight, host, 0, dir, TACKLE.push, TACKLE.lift, 'SLIDE-TACKLE');
       bv.x *= 0.6; bv.z *= 0.6;
     }
@@ -404,13 +458,13 @@ function applyHit(fight: ArenaFight, host: ArenaHost, victim: 0 | 1, direction: 
   const vx = direction.x * push * scale, vz = direction.z * push * scale, vy = lift * Math.min(scale, 1.3);
   if (victim === 0) {
     host.launch(vx, vy, vz);
-    host.stun?.(HIT.stun);
+    host.stun?.(HIT.stun, HIT.dashLock);
     host.shake?.(0.9 + 0.25 * f.heat);
     host.note('HIT // ' + kind + (f.heat > 1.5 ? ' · HEAT ' + Math.round(scale * 100) + '%' : ''));
   } else {
     const b = fight.bot.body;
     b.velocity.set(vx, vy, vz); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false;
-    fight.bot.stun = HIT.stun;
+    fight.bot.stun = HIT.stun; b.dashCooldown = Math.max(b.dashCooldown, HIT.dashLock);
     fight.rivalFlash = 0.35;
     host.shake?.(0.45 + 0.15 * f.heat);
     host.note(kind + ' // RIVAL HIT' + (f.heat > 1.5 ? ' · HEAT ' + Math.round(scale * 100) + '%' : ''));
@@ -443,8 +497,9 @@ function knockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   const f = who === 0 ? fight.player : fight.rival, other = who === 0 ? fight.rival : fight.player;
   const clock = fight.time + fight.sudden;
   const hit = clock - f.lastHit < SELF_DESTRUCT_WINDOW;
-  f.alive = false; f.respawn = RESPAWN; f.falls++; f.windup = -1; f.heat = 0;
+  f.alive = false; f.respawn = fight.dummy && who === 1 ? 1 : RESPAWN; f.falls++; f.windup = -1; f.heat = 0;
   if (fight.state === 'fight') other.score++;
+  if (fight.dummy && who === 1) fight.bot.frozen = true;
   host.slowMo?.(0.9);
   host.sound(1320, .16, 'square', .05); host.sound(880, .3, 'square', .05); host.sound(110, .7, 'sawtooth', .07);
   host.shake?.(who === 0 ? 1.1 : 0.6);
@@ -459,8 +514,9 @@ function respawnTick(fight: ArenaFight, host: ArenaHost, dt: number, who: 0 | 1)
   if (f.alive) return;
   f.respawn -= dt;
   const L = fight.course.layout;
-  const zone = respawnZone(fight, who === 0 ? fight.bot.body.position : host.position);
-  const cx = (zone.x0 + zone.x1) / 2, cz = (zone.z0 + zone.z1) / 2;
+  const spot = who === 1 && fight.dummy ? dummySpot(fight, f.falls) : null;
+  const zone = spot ? spot.zone : respawnZone(fight, who === 0 ? fight.bot.body.position : host.position);
+  const cx = spot ? spot.x : (zone.x0 + zone.x1) / 2, cz = spot ? spot.z : (zone.z0 + zone.z1) / 2;
   if (who === 0) {
     // Hold the camera above the respawn point, looking at the centre.
     host.position.set(cx, zone.top + EYE + 6, cz); host.velocity.set(0, 0, 0);
@@ -473,6 +529,19 @@ function respawnTick(fight: ArenaFight, host: ArenaHost, dt: number, who: 0 | 1)
   if (who === 0) { host.placePlayer(new THREE.Vector3(cx, zone.top + EYE, cz), yaw); host.note('BACK IN // INVULNERABLE ' + INVULN + ' S'); }
   else { fight.bot.place(cx, zone.top, cz, yaw); fight.rivalMesh.visible = true; }
   host.sound(520, .12, 'sine', .05);
+}
+
+/** Training dummy spots: the middle of a zone, then near its edges, in turn (the second
+ * of each pair is 3 m inside an edge: the place to try RIVAL NEAR EDGE: PULSE). */
+const DUMMY_SPOTS: { zone: ZoneId; fx: number; fz: number }[] = [
+  { zone: 'core', fx: 0.5, fz: 0.5 }, { zone: 'core', fx: 0.5, fz: -3 }, { zone: 'south', fx: 0.5, fz: -3 }, { zone: 'core', fx: 3, fz: 0.5 },
+  { zone: 'north', fx: 0.5, fz: 3 }, { zone: 'spire', fx: -3, fz: 0.5 }, { zone: 'landing', fx: 3, fz: 0.25 },
+];
+function dummySpot(fight: ArenaFight, n: number): { x: number; z: number; zone: ArenaZone } {
+  const s = DUMMY_SPOTS[n % DUMMY_SPOTS.length], z = fight.course.layout.zones.find(q => q.id === s.zone)!;
+  // fx, fz: a fraction of the zone (0..1), or metres inside an edge (negative from the high edge, positive >1 from the low edge).
+  const at = (f: number, lo: number, hi: number) => f >= 0 && f <= 1 ? lo + (hi - lo) * f : f > 1 ? lo + f : hi + f;
+  return { x: at(s.fx, z.x0, z.x1), z: at(s.fz, z.z0, z.z1), zone: z };
 }
 
 /** A surviving zone far from the opponent (the core if nothing else is safe). */
@@ -518,17 +587,20 @@ function syncRivalMesh(fight: ArenaFight, dt: number): void {
 }
 
 /** The race bar during the fight: score, timer, the big centre line. */
-export interface ArenaBarOut { place: string; you: number; rival: number; count: string; meta: string; goal: string }
+export interface ArenaBarOut { place: string; you: number; rival: number; count: string; meta: string; goal: string; prompt: string; promptHot: boolean; card: boolean }
 export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
   const p = fight.player.score, r = fight.rival.score;
   out.place = p + ' – ' + r;
+  out.prompt = fight.state === 'fight' || fight.state === 'sudden' ? fight.prompt : ''; out.promptHot = fight.promptHot;
+  out.card = fight.state === 'intro' || fight.state === 'countdown';
   out.you = Math.min(1, fight.time / FIGHT_TIME); out.rival = out.you;
-  if (fight.state === 'intro') { out.count = ''; out.goal = fight.raceLine; out.meta = 'ARENA · RIVAL ' + DIFFICULTY_NAME[fight.difficulty]; return out; }
-  if (fight.state === 'countdown') { out.count = String(Math.max(1, Math.ceil(COUNTDOWN - fight.clock))); out.goal = 'KNOCK YOUR RIVAL OFF THE ARENA'; out.meta = 'MOST KNOCK-OFFS IN ' + FIGHT_TIME + ' S WINS'; return out; }
+  if (fight.state === 'intro') { out.count = ''; out.goal = fight.raceLine; out.meta = fight.dummy ? 'ARENA PRACTICE · TRAINING DUMMY' : 'ARENA · RIVAL ' + DIFFICULTY_NAME[fight.difficulty]; return out; }
+  if (fight.state === 'countdown') { out.count = String(Math.max(1, Math.ceil(COUNTDOWN - fight.clock))); out.goal = fight.dummy ? 'KNOCK THE DUMMY OFF' : 'KNOCK YOUR RIVAL OFF THE ARENA'; out.meta = fight.dummy ? 'NO CLOCK · ZONES STAY · ESC FOR THE MENU' : 'MOST KNOCK-OFFS IN ' + FIGHT_TIME + ' S WINS'; return out; }
   out.count = fight.state === 'fight' && fight.bannerTime > 0 && fight.banner === 'FIGHT' ? 'FIGHT' : '';
   out.goal = fight.bannerTime > 0 && fight.banner !== 'FIGHT' ? fight.banner : !fight.player.alive ? 'BACK IN ' + Math.max(0, fight.player.respawn).toFixed(1) : '';
   if (fight.state === 'sudden') { out.meta = 'SUDDEN DEATH · TOUCH THE CORE'; return out; }
   if (fight.state === 'done') { out.meta = fight.winReason; return out; }
+  if (fight.dummy) { out.meta = 'TRAINING DUMMY · ' + p + ' KNOCK-OFF' + (p === 1 ? '' : 'S'); return out; }
   const left = Math.max(0, FIGHT_TIME - fight.time), next = nextBreak(fight);
   const clock = Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0');
   out.meta = clock + (next ? ' · NEXT TO BREAK: ' + next.name + ' ' + Math.max(0, Math.ceil(next.breaksAt - fight.time)) + 's' : ' · ONLY THE CORE LEFT');
@@ -537,15 +609,16 @@ export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
 
 export function arenaHud(fight: ArenaFight, out: GauntletHudText): GauntletHudText {
   const f = fight.player, L = fight.course.layout, b = fight.bot.body;
-  out.ability = f.windup >= 0 ? 'PULSE CHARGING' : f.pulseCd > 0 ? 'PULSE ' + f.pulseCd.toFixed(1) + 's · C DASH HIT · E SLIDE-TACKLE' : 'PULSE READY · F / CLICK · C DASH HIT · E SLIDE-TACKLE';
+  out.ability = f.windup >= 0 ? 'PULSE CHARGING' : f.pulseCd > 0 ? 'PULSE ' + f.pulseCd.toFixed(1) + 's · C DASH HIT · E SLIDE-TACKLE' : 'PULSE READY · Q / CLICK · C DASH HIT · E SLIDE-TACKLE';
   if (fight.state === 'sudden' && fight.sense.core) { out.targetX = L.core.x; out.targetZ = L.core.z; out.targetLabel = 'THE CORE · TOUCH IT'; }
   else { out.targetX = b.position.x; out.targetZ = b.position.z; out.targetLabel = fight.rival.alive ? 'RIVAL' : 'RIVAL · RESPAWNING'; }
-  out.hint = 'F or click: kinetic pulse (5 m cone) · C in the air: dash into them · E at speed: slide-tackle · zones break, stay off the flashing one';
-  out.title = 'SHOWDOWN // ARENA · ' + f.score + ' – ' + fight.rival.score;
+  out.hint = 'Q or click: kinetic pulse (5 m cone) · C in the air: dash into them · slide into them at speed: tackle · zones break, stay off the flashing one';
+  out.title = (fight.dummy ? 'ARENA PRACTICE // TRAINING DUMMY · ' : 'SHOWDOWN // ARENA · ') + f.score + ' – ' + fight.rival.score;
   out.copy = fight.state === 'intro' ? fight.raceDetail
     : fight.state === 'countdown' ? 'Knock your rival off · most knock-offs in ' + FIGHT_TIME + ' s wins · tie = sudden death'
     : fight.state === 'sudden' ? 'Sudden death · first to touch the core in the centre wins'
     : fight.state === 'done' ? fight.winReason
+    : fight.dummy ? 'Training dummy · knock it off: ' + f.score + ' so far · Esc for the menu'
     : Math.ceil(Math.max(0, FIGHT_TIME - fight.time)) + ' S LEFT · FALLS YOU ' + f.falls + ' · RIVAL ' + fight.rival.falls;
   return out;
 }

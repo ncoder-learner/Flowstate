@@ -57,7 +57,7 @@ Movement skill wins the race, the fight and the mind game. Rounds are about 2.5 
 | Arena | about 90 s, hard cap, arena shrinks |
 | Reveal | about 10 s |
 
-Match = best of 3, about 8 minutes.
+Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No best of 3 (owner decision, 2026-12-21: one round per match is enough).
 
 ### 1. The Run
 - Mirrored course: both runners start at opposite ends and race to the arena.
@@ -131,7 +131,7 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 | 2.5 Segment library | Not built yet. A library of course segments, each with its own combo (slide into a slot then jump, launch pad into a mid-air dash, chute into a jump at the bottom, a late dash onto a beam, and more). Every round stitches a new random mirrored course from them, and the checker (`check:gauntlet`) validates each stitched course before it is used | Fresh courses every round still feel fair and readable |
 | 3. Missions and bluffing | Mission reveal card, three lit objectives with one real, the five v1 missions, progress stealing, bot that bluffs a little | Neal enjoys reading and fooling the bot |
 | 4. Setup and gear | Setup phase from lead time, four gear items, zone collapse choice | Winning the race clearly matters |
-| 5. Reveal and match flow | FAKE and REAL replay, best of 3, rematch, results, slow-mo knock-offs | A full match is fun start to finish |
+| 5. Reveal and match flow | FAKE and REAL replay, single-round matches with an instant rematch, results, slow-mo knock-offs | A full match is fun start to finish |
 | 6. Online 1v1 | WebRTC peer-to-peer, invite codes, bot fill-in, lag handling for knockback | Online feels as good as offline |
 | 7. Launch features | Streamer mode overlay, clip export, link previews, Daily Run of the race course with share card, tutorial match | Neal approves launch |
 | 8. Later modes | 2v2 with a shared mission and one traitor, Chained mode with tether, traps, intel shards on risky lines, comeback boost, cosmetics | Player count justifies it |

@@ -32,9 +32,10 @@
  * identically for B, and the race bot posts identical times on both halves.
  */
 import * as THREE from 'three';
-import { BEAM_WIDTH, buildRaceCourse, flightBarriers, NEEDLE_WIDTH, RACE_BUMP_RADIUS, RACE_LAYOUT, SLOT_CLEAR, SLOT_TOP, wallStops, type RaceDeck, type RaceHalf, type RaceLayout, type RaceLink, type RaceRamp, type Side } from '../src/game/race/RaceCourse';
+import { BAR_PAST, BEAM_WIDTH, buildRaceCourse, flightBarriers, NEEDLE_WIDTH, RACE_BUMP_RADIUS, RACE_LAYOUT, SLOT_CLEAR, SLOT_TOP, wallStops, type RaceDeck, type RaceHalf, type RaceLayout, type RaceLink, type RaceRamp, type Side } from '../src/game/race/RaceCourse';
 import { beginnerLanding, flight, planGap, plainReach, sendLanding, sendReach, slideRunup, takeoff, type RunupSegment } from '../src/game/duel/GauntletLimits';
-import { driftLanding, flatKitReach, kitHeights, padLandsWithoutDash, padPlan } from '../src/game/race/RaceLimits';
+import { driftLanding, flatKitReach, kitFlight, kitHeights, padLandsWithoutDash, padPlan, slideOffKinds, slideOffPlan } from '../src/game/race/RaceLimits';
+import { FEEL } from '../src/config';
 import { RaceBot, type BotProfileName } from '../src/game/race/RaceBot';
 import { MOMENTUM, skillGain } from '../src/game/Momentum';
 import { BODY } from '../src/game/MoveCollide';
@@ -60,6 +61,32 @@ function planKinds(v: number, gap: number, dh: number, depth: number) {
   for (const a of TIMES) if (lands(a, -1)) { noDash = true; break; }
   for (const a of AIRS) for (const d of TIMES) if ((a < 0 || d >= a) && lands(a, d)) { dashTimes.push(d); if (a < 0) noAir = true; }
   return { noAir, noDash, firstDash: dashTimes.length ? Math.min(...dashTimes) : Infinity };
+}
+
+/** Furthest a slide-off reaches at speed v (first air jump only past the bar), down through dh. */
+function slideOffReach(v: number, dh: number): number {
+  const minA = (BAR_PAST + 0.5) / v;
+  let best = 0;
+  for (let a = minA; a <= 1.2; a += 0.05) for (let b = a + 0.15; b <= 1.9; b += 0.05) for (let d = a; d <= 2.2; d += 0.05)
+    best = Math.max(best, kitFlight({ v, vy: 0, jumps: [a, b], dashAt: d }, 1e6, dh, 0).reach);
+  return best;
+}
+
+/**
+ * The energy beam holds a runner only after an air dash in that flight. At speed v: the widest
+ * dash-timing window (any air jump) that lands on it, and the earliest such dash.
+ */
+function beamHoldWindow(v: number, gap: number, dh: number, depth: number): { width: number; first: number } {
+  const t = takeoff(v, true);
+  let width = 0, first = Infinity;
+  for (const a of AIRS) {
+    let run = 0;
+    for (const d of TIMES) {
+      const r = (a < 0 || d >= a) ? flight({ ...t, airAt: a, dashAt: d }, gap, dh, depth) : null;
+      if (r && r.outcome === 'ok') { run++; first = Math.min(first, d); width = Math.max(width, run * 0.03); } else run = 0;
+    }
+  }
+  return { width, first };
 }
 
 const span = (d: RaceDeck, axis: 'x' | 'z'): [number, number] => axis === 'z' ? [Math.min(d.z0, d.z1), Math.max(d.z0, d.z1)] : [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)];
@@ -149,6 +176,7 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
       if (link.combo === 'pad-dash') {
         log(`             combo LAUNCH · DASH: at sprint the launch ${free ? 'LANDS WITHOUT a dash' : 'alone or with an air jump falls short, a dash lands'}${freeAt.length ? ` (the dash is optional arriving at ${freeAt.join(', ')} m/s)` : ''}`);
         if (free) linkFail('LAUNCH · DASH: the block is reached at sprint speed without a dash');
+        if (freeAt.length) linkFail(`LAUNCH · DASH: the dash is optional arriving at ${freeAt.join(', ')} m/s`);
       }
       if (worst < 0.25) linkFail(`timing window ${worst.toFixed(2)} s under 0.25 s`);
       continue;
@@ -192,10 +220,17 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
         const prev = sendResults[prevIndex], hub = byId.get(half.links[prevIndex].to)!;
         hot = Math.max(hot, slideRunup(prev.landSpeed + skillGain(MOMENTUM.perfectBoost, prev.landSpeed), [{ length: depthOf(hub, link.axis) / 2, grade: 0 }, ...runup], false));
       }
-      const skilled = sendReach(V, dh);
+      const slideOff = link.combo === 'slide-off';
+      const skilled = slideOff ? slideOffReach(V, dh) : sendReach(V, dh);
       let w: { ok: boolean; detail: string; landSpeed: number };
       let driftNote = '';
-      if (link.drift !== undefined) {
+      if (slideOff) {
+        // No takeoff jump (the bar): every speed from the chute's to hot needs a fair jump, jump, dash window.
+        const speeds = [V, (V + hot) / 2, hot], plans = speeds.map(v => slideOffPlan(v, gap, dh, depth, BAR_PAST, true));
+        const worst = Math.min(...plans.map(p => p ? p.width : 0)), p0 = plans[0];
+        void p0;
+        w = { ok: worst >= 0.15, detail: `slide-off dash window ${worst.toFixed(2)} s (worst of ${speeds.map(v => v.toFixed(1)).join(', ')} m/s)`, landSpeed: V };
+      } else if (link.drift !== undefined) {
         // 2D: the aim is `drift` to the side of the takeoff lane centre; the landing deck's lateral span relative to it.
         const lip = byId.get(link.from)!, [l0, l1] = latSpan(lip, link.axis), centre = (l0 + l1) / 2, [d0, d1] = latSpan(b, link.axis);
         const latMin = d0 - centre, latMax = d1 - centre;
@@ -225,11 +260,15 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
           comboNote = `JUMP · JUMP · DASH at ${V.toFixed(1)} m/s: ${kinds.some(k => k.noAir) ? 'lands WITHOUT an air jump' : 'needs the air jump'}, ${kinds.some(k => k.noDash) ? 'lands WITHOUT a dash' : 'needs the dash'}${hotNote}`;
           if (kinds.some(k => k.noAir || k.noDash)) linkFail(`JUMP · JUMP · DASH: ${comboNote}`);
         } else {
-          const apex = MOMENTUM.slideJumpVy / MOMENTUM.gravity, first = Math.min(...kinds.map(k => k.firstDash));
-          comboNote = `DASH LATE · BEAM at ${V.toFixed(1)} m/s: beam ${(b1 - b0).toFixed(1)} m wide, ${kinds.some(k => k.noDash) ? 'lands WITHOUT a dash' : 'needs a dash'}, earliest landing dash ${first.toFixed(2)} s (the jump's apex is at ${apex.toFixed(2)} s: the dash comes in the fall)${hotNote}`;
+          // The energy beam holds only a runner who air-dashed in that flight: the dash is needed at
+          // any speed (holdBeam, shared by the player and the bot). A dash landing must exist at the
+          // chute's speed and arriving hot, with a fair window.
+          const apex = MOMENTUM.slideJumpVy / MOMENTUM.gravity, hold = beamHoldWindow(V, gap, dh, depth), holdHot = beamHoldWindow(hot, gap, dh, depth);
+          comboNote = `DASH LATE · BEAM: beam ${(b1 - b0).toFixed(1)} m wide, holds only a runner who air-dashed in that flight (the dash is needed at every speed) · at ${V.toFixed(1)} m/s a landing dash window ${hold.width.toFixed(2)} s, earliest ${hold.first.toFixed(2)} s (apex ${apex.toFixed(2)} s: the dash comes in the fall) · hot ${hot.toFixed(1)} m/s: window ${holdHot.width.toFixed(2)} s`;
           if (b1 - b0 > BEAM_WIDTH + 1e-6) linkFail('the beam is wider than BEAM_WIDTH');
-          if (kinds.some(k => k.noDash)) linkFail('DASH LATE · BEAM: lands without a dash');
-          if (first <= apex) linkFail('DASH LATE · BEAM: a dash before the apex lands (it is not a late dash)');
+          if (hold.width < 0.2 || holdHot.width < 0.2) linkFail('DASH LATE · BEAM: the holding dash window is under 0.2 s');
+          if (hold.first <= apex) linkFail('DASH LATE · BEAM: a dash before the apex holds (it is not a late dash)');
+          if (!byId.get(link.to) || !/beam/.test(link.to)) linkFail('DASH LATE · BEAM: the landing is not the energy beam');
         }
         rec.numbers.push(...[...kinds, hotKinds].flatMap(k => [k.noAir ? 1 : 0, k.noDash ? 1 : 0, Math.min(k.firstDash, 9)]));
       } else if (link.combo === 'slot-jump') {
@@ -243,7 +282,23 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
         rec.numbers.push(lipDepth);
         if (lipDepth > 2) linkFail('JUMP AT THE BOTTOM: the lip is longer than 2 m');
       } else if (link.combo === 'drift' || link.combo === 'steer') comboNote = link.combo === 'drift' ? 'DASH ACROSS: the landing is across the mirror plane' : 'STEER: the landing aims at the needle';
-      else if (link.combo === 'drop') comboNote = `BIG DROP: ${(-dh).toFixed(1)} m down`;
+      else if (link.combo === 'slide-off') {
+        // The bar over the lip: no room to jump under it (jumpRoom), and it runs past where coyote
+        // time ends even arriving hot, so the first jump is an air jump clear of the bar.
+        const bar = layout.slots.find(sl => mine(sl.side) && /bar3$/.test(sl.id));
+        const edge = farEdge(a, link);
+        const before = bar ? (link.dir > 0 ? edge - bar.a0 : bar.a1 - edge) : 0, past = bar ? (link.dir > 0 ? bar.a1 - edge : edge - bar.a0) : 0;
+        const coyoteRun = FEEL.coyoteTime * hot + BODY.radius;
+        const k = slideOffKinds(V, gap, dh, depth, BAR_PAST);
+        comboNote = `SLIDE OFF · JUMP · JUMP · DASH: the bar runs ${before.toFixed(1)} m before the edge to ${past.toFixed(1)} m past it (coyote time ends ${coyoteRun.toFixed(1)} m out arriving hot), ${(SLOT_CLEAR).toFixed(2)} m clear: no jump under it · at ${V.toFixed(1)} m/s ${k.oneJump ? 'one air jump and the dash also land' : 'both air jumps needed'}, ${k.noDash ? 'lands WITHOUT the dash' : 'needs the dash'}`;
+        rec.numbers.push(before, past, k.oneJump ? 1 : 0, k.noDash ? 1 : 0);
+        if (k.oneJump || k.noDash) linkFail(`SLIDE OFF: at the chute's speed ${k.oneJump ? 'one air jump is enough' : 'the dash is optional'}`);
+        if (!bar) linkFail('SLIDE OFF: no bar over the lip');
+        else {
+          if (before < 1.5) linkFail('SLIDE OFF: the bar starts too close to the edge to be under it');
+          if (past < coyoteRun + 0.5) linkFail('SLIDE OFF: the bar ends before coyote time does (a ground jump would fit after it)');
+        }
+      }
       if (!link.combo) linkFail('orange send without a combo');
       if (comboNote) log(`             combo ${comboNote}`);
       if (gap > skilled * ORANGE_MARGIN) linkFail(`over ${ORANGE_MARGIN * 100}% of the skilled reach`);
@@ -260,6 +315,14 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
     const deck = layout.decks.find(d => mine(d.side) && Math.abs(d.top - s.top) < 1e-6 && (s.axis === 'z'
       ? Math.min(d.z0, d.z1) <= s.a0 && Math.max(d.z0, d.z1) >= s.a1 && Math.min(d.x0, d.x1) >= s.lat0 && Math.max(d.x0, d.x1) <= s.lat1
       : Math.min(d.x0, d.x1) <= s.a0 && Math.max(d.x0, d.x1) >= s.a1 && Math.min(d.z0, d.z1) >= s.lat0 && Math.max(d.z0, d.z1) <= s.lat1));
+    if (/bar3$/.test(s.id)) {
+      // The big drop's bar: over the lip's last metres and out over the drop (checked with its send).
+      const lip = layout.decks.find(d => mine(d.side) && Math.abs(d.top - s.top) < 1e-6 && /_o3_lip$/.test(d.id));
+      log(`  bar ${s.id} over ${lip ? lip.id : '?'}: underside ${SLOT_CLEAR} m, top ${SLOT_TOP} m (jump + air jump ${JUMP_HEIGHT.toFixed(2)})`);
+      if (!lip) fail(`bar ${s.id} is not over the big drop's lip`);
+      if (SLOT_TOP < JUMP_HEIGHT + 1) fail(`bar ${s.id}: a jump and air jump clear it`);
+      continue;
+    }
     if (!deck) { fail(`slot ${s.id} does not span a deck of this half`); continue; }
     // The runners heading through the slot: incoming links whose lane overlaps it.
     const overlaps = (d: RaceDeck) => { const [l0, l1] = latSpan(d, s.axis); return Math.min(l1, s.lat1) - Math.max(l0, s.lat0) > 0.5; };
@@ -347,6 +410,7 @@ function botTime(layout: RaceLayout, side: Side, difficulty: BotProfileName, see
   const course = buildRaceCourse(layout);
   const half = layout.halves[side];
   const bot = new RaceBot(layout, half, difficulty, course.collidersFor(side), course.ramps, course.pads, seed);
+  bot.body.beam = course.beams[side];
   const prev = bot.body.position.clone();
   let gates = 0, falls = 0, t = 0;
   bot.frozen = bot.reaction;

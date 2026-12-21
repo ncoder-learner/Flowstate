@@ -6,16 +6,20 @@
  *    (the real controller rules, RacerBody) climbs and descends it without leaving the surface;
  *  - zones break in order with a full warning each, the core never breaks, and every surviving
  *    zone is still reachable from every other after each break;
- *  - knockback distances from the movement model: one pulse from the middle of the core does not
- *    knock a fighter off; a pulse near an edge does;
- *  - bot against bot (the "player" side is a Normal bot): every fight ends, knock-offs happen,
- *    and the bots rarely fall off on their own.
+ *  - knockback from the movement model, the victim fighting back (a Hard bot's recovery: steering,
+ *    air jumps, dash, after the hit's stun): one pulse from the middle of the core shoves the
+ *    fighter toward an edge but leaves them on; a pulse 3.5 m inside an edge knocks them off; so
+ *    does a slide-tackle 4.5 m inside one;
+ *  - bot against bot: the "player" side is DECENT, a stand-in for a decent player (between
+ *    Normal and Hard: quick, accurate, uses every move); Easy should lose to it most of the time,
+ *    Normal about half, Hard win most. Every fight ends, knock-offs happen, the bots rarely fall
+ *    off on their own.
  * Simulated, not a playtest.
  */
 import * as THREE from 'three';
 import { buildArenaCourse } from '../src/game/arena/ArenaCourse';
-import { ArenaBot } from '../src/game/arena/ArenaBot';
-import { HEAT_MAX_SCALE, PULSE, startArenaFight, updateArenaFight, type ArenaHost } from '../src/game/arena/ArenaFight';
+import { ArenaBot, FIGHT_PROFILES, type FightProfile } from '../src/game/arena/ArenaBot';
+import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaHost } from '../src/game/arena/ArenaFight';
 import { ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
 import { RACE_LAYOUT } from '../src/game/race/RaceCourse';
 import { RacerBody, type BotDifficulty } from '../src/game/race/RaceBot';
@@ -47,15 +51,39 @@ function knockTravel(layout: ArenaLayout, x: number, z: number, top: number, dx:
   return { travel: Math.hypot(b.position.x - x, b.position.z - z), off: false };
 }
 
-/** One fight, a Normal bot standing in for the player. */
-function simFight(rival: BotDifficulty, seed: number) {
+/** A stand-in for a decent human player (a guess, not data): between Normal and Hard, a little slow to dodge. */
+export const DECENT: FightProfile = { reaction: 0.34, aim: 0.18, pulseRange: 4.6, pulseChance: 0.8, dodge: 0.25, dashAttack: 0.3, tackle: 0.3, recoverDash: 0.95, turnRate: 6.5, centreBias: 0.4, idle: 0, sloppy: 0.08 };
+
+/** Knock a fighter on the core (the rest broken) from (x, z) along +dir; it fights back after the stun. Off or not, and how far it went. */
+function knockRecover(layout: ArenaLayout, x: number, z: number, dx: number, dz: number, push: number, lift: number): { travel: number; off: boolean } {
+  const course = buildArenaCourse(layout), core = layout.zones.find(q => q.id === 'core')!;
+  const broken = new Set<ZoneId>(layout.zones.filter(q => q.id !== 'core').map(q => q.id));
+  const bot = new ArenaBot(layout, 'hard', [...course.zoneBoxes.get('core')!], [], 3);
+  bot.place(x, core.top, z, 0);
+  const b = bot.body;
+  b.velocity.set(dx * push, lift, dz * push); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false;
+  bot.stun = HIT.stun; b.dashCooldown = HIT.dashLock;
+  const far = new THREE.Vector3(x - dx * 30, core.top + EYE, z - dz * 30);
+  const sense = { player: far, playerVel: new THREE.Vector3(), playerAlive: false, playerWindup: false, playerDashing: false, broken, warn: new Set<ZoneId>(), core: null, pulseReady: false };
+  let max = 0;
+  for (let i = 0; i < 120 * 4; i++) {
+    bot.update(DT, sense);
+    max = Math.max(max, Math.hypot(b.position.x - x, b.position.z - z));
+    if (b.position.y - EYE < core.top - 3) { course.dispose(); return { travel: max, off: true }; }
+  }
+  course.dispose();
+  return { travel: max, off: false };
+}
+
+/** One fight, a DECENT stand-in for the player. */
+function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfile = DECENT) {
   let s = seed;
   const realRandom = Math.random;
   Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
   try {
     const course = buildArenaCourse();
     const colliders = [...course.boxes], ramps = [...course.ramps];
-    const me = new ArenaBot(course.layout, 'normal', colliders, ramps, seed + 99);
+    const me = new ArenaBot(course.layout, 'normal', colliders, ramps, seed + 99, playerProfile);
     const selfDestructs = [0, 0];
     const host: ArenaHost = {
       get position() { return me.body.position; }, get velocity() { return me.body.velocity; },
@@ -66,7 +94,7 @@ function simFight(rival: BotDifficulty, seed: number) {
       note: t => { if (t.startsWith('SELF-DESTRUCT')) selfDestructs[0]++; if (t.startsWith('RIVAL SELF-DESTRUCTS')) selfDestructs[1]++; },
       sound: () => {}, showResult: () => {},
       pulsePressed: () => { const w = me.wantPulse; me.wantPulse = false; return w; },
-      isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), stun: t => { me.stun = Math.max(me.stun, t); },
+      isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), stun: (t, lock) => { me.stun = Math.max(me.stun, t); if (lock) me.body.dashCooldown = Math.max(me.body.dashCooldown, lock); },
     };
     const f = startArenaFight(host, course, rival, new THREE.Group(), new THREE.Mesh(), 'CHECK', 'check');
     let ticks = 0;
@@ -164,9 +192,23 @@ export function runArenaCheck(): boolean {
   const edge = knockTravel(L, lx, core.z1 - 2, core.top, 0, 1, PULSE.push, PULSE.lift);
   const heat = knockTravel(L, lx, cz, core.top, 0, 1, PULSE.push * HEAT_MAX_SCALE, PULSE.lift * 1.3);
   console.log(`  pulse on the core alone (late fight), no input after the hit · from the middle: ${mid.travel.toFixed(1)} m along x, ${midZ.travel.toFixed(1)} m along z (${mid.off || midZ.off ? 'KNOCKED OFF' : 'stays on'}) · from 2 m inside the edge: ${edge.off ? 'knocked off' : 'STAYS ON'} · at full heat (×${HEAT_MAX_SCALE.toFixed(1)}) from the middle: ${heat.off ? 'knocked off' : 'stays on'}`);
-  if (mid.off || midZ.off) fail('one pulse from the middle of the core knocks a fighter off');
-  if (!edge.off) fail('a pulse 2 m from an edge does not knock a fighter off');
   if (!heat.off) fail('a pulse at full heat from the middle of the core does not knock a fighter off');
+  // The victim fights back: steers home, air jumps and dashes once the stun wears off.
+  {
+    const rMidX = knockRecover(L, cx, lz, 1, 0, PULSE.push, PULSE.lift), rMidZ = knockRecover(L, lx, cz, 0, 1, PULSE.push, PULSE.lift);
+    const edges = [3.5, 3, 2.5].map(m => knockRecover(L, lx, core.z1 - m, 0, 1, PULSE.push, PULSE.lift));
+    const edgesX = [3.5].map(m => knockRecover(L, core.x1 - m, lz, 1, 0, PULSE.push, PULSE.lift));
+    const tackle = knockRecover(L, lx, core.z1 - 4.5, 0, 1, TACKLE.push, TACKLE.lift), tackleMid = knockRecover(L, lx, cz, 0, 1, TACKLE.push, TACKLE.lift);
+    const dash = knockRecover(L, lx, core.z1 - 3.5, 0, 1, DASH_HIT.push, DASH_HIT.lift);
+    const fmt = (r: { travel: number; off: boolean }) => r.off ? 'OFF' : `stays on (${r.travel.toFixed(1)} m)`;
+    console.log(`  knockback, the victim fighting back (Hard recovery after a ${HIT.stun} s stun, no air dash for ${HIT.dashLock} s) · pulse ${PULSE.push}/${PULSE.lift} (push/lift m/s), cone ${(2 * Math.acos(PULSE.cone) * 180 / Math.PI).toFixed(0)}° · tackle ${TACKLE.push}/${TACKLE.lift} at ${TACKLE.speed}+ m/s within ${TACKLE.radius} m · dash hit ${DASH_HIT.push}/${DASH_HIT.lift}`);
+    console.log(`    pulse from the core's middle: along x ${fmt(rMidX)}, along z ${fmt(rMidZ)} · 3.5 / 3 / 2.5 m inside an edge: ${edges.map(fmt).join(' / ')} · 3.5 m inside the far x edge: ${edgesX.map(fmt).join('')}`);
+    console.log(`    slide-tackle 4.5 m inside an edge: ${fmt(tackle)} · from the middle: ${fmt(tackleMid)} · dash hit 3.5 m inside an edge: ${fmt(dash)}`);
+    if (rMidX.off || rMidZ.off) fail('one pulse from the middle of the core knocks a fighter off (it should push them toward an edge)');
+    if (Math.min(rMidX.travel, rMidZ.travel) < 4) fail('a pulse from the middle barely moves a fighter (under 4 m)');
+    if (!edges.every(r => r.off) || !edgesX.every(r => r.off)) fail('a clean pulse 2.5 to 3.5 m inside an edge does not knock a fighter off');
+    if (!tackle.off) fail('a slide-tackle 4.5 m inside an edge does not knock a fighter off');
+  }
   course.dispose();
 
   // The bot reaches a player standing still, from every zone to every other (no routing dead ends).
@@ -196,15 +238,23 @@ export function runArenaCheck(): boolean {
   }
 
   // Bot against bot.
-  console.log('  bot against bot (player side = a Normal bot; simulated, not a playtest):');
+  const N = 20;
+  console.log(`  bot against bot, ${N} fights each (player side = DECENT, a stand-in for a decent player; simulated, not a playtest):`);
+  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.3], normal: [0.3, 0.65], hard: [0.7, 1] };
   for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
-    const fights = [11, 23, 37, 53].map(seed => simFight(d, seed * 7919));
-    const wins = fights.filter(f => f.winner === 'rival').length, kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);
-    const sd = fights.reduce((a, f) => a + f.selfDestructs[1], 0), sudden = fights.filter(f => /CORE/.test(f.reason)).length;
-    console.log(`    ${d.padEnd(6)} rival wins ${wins}/4 · scores ${fights.map(f => f.score.join('-')).join(', ')} · sudden death ${sudden} · rival self-destructs ${sd}`);
+    const fights = Array.from({ length: N }, (_, i) => simFight(d, (11 + i * 12) * 7919));
+    const wins = fights.filter(f => f.winner === 'rival').length, losses = fights.filter(f => f.winner === 'player').length, kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);
+    const sd = fights.reduce((a, f) => a + f.selfDestructs[1], 0), sdMe = fights.reduce((a, f) => a + f.selfDestructs[0], 0), sudden = fights.filter(f => /CORE/.test(f.reason)).length;
+    const rate = (wins + (N - wins - losses) / 2) / N;
+    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (draws ${N - wins - losses}, rate ${(rate * 100).toFixed(0)}%) · knock-offs per fight ${(kos / N).toFixed(1)} · scores ${fights.map(f => f.score.join('-')).join(' ')} · sudden death ${sudden} · self-destructs rival ${sd}, player side ${sdMe}`);
     if (fights.some(f => !f.done)) fail(`a ${d} fight did not end`);
     if (kos === 0) fail(`no knock-offs in ${d} fights`);
-    if (sd > 6) fail(`the ${d} bot falls off on its own too often (${sd} in 4 fights)`);
+    if (sd > N * 1.5) fail(`the ${d} bot falls off on its own too often (${sd} in ${N} fights)`);
+    if (rate < target[d][0] || rate > target[d][1]) fail(`${d} win rate against DECENT ${(rate * 100).toFixed(0)}% is outside ${target[d][0] * 100}-${target[d][1] * 100}%`);
+  }
+  {
+    const mirror = Array.from({ length: 6 }, (_, i) => simFight('normal', (5 + i * 9) * 104729, FIGHT_PROFILES.normal));
+    console.log(`    normal vs normal (sanity): rival wins ${mirror.filter(f => f.winner === 'rival').length}/6 · scores ${mirror.map(f => f.score.join('-')).join(' ')}`);
   }
   console.log(ok ? '\nArena check PASSED' : '\nArena check FAILED');
   return ok;

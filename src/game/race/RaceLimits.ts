@@ -109,11 +109,12 @@ export function bestDriftPlan(v: number, vy: number, gap: number, dh: number, de
 export interface PadResult { outcome: FlightOutcome; time: number; landX: number; landSpeed: number }
 
 /**
- * Launch pad: the runner hits the pad at ground speed v, `face` metres before a
- * block whose top is `rise` above the pad and `depth` long. Optional air jump.
+ * Launch pad: the runner hits the pad (at ground speed v: kept for the callers, the pad sets
+ * the horizontal speed whatever it is), `face` metres before a block whose top is `rise` above
+ * the pad and `depth` long. Optional air jump and dash.
  */
-export function padFlight(v: number, face: number, rise: number, depth: number, airAt: number, dashAt = -1): PadResult {
-  let x = 0, y = 0, s = v + MOMENTUM.padLaunchPush, vy: number = MOMENTUM.padLaunchVy, t = 0, air = airAt >= 0, dash = dashAt >= 0, glide = 0;
+export function padFlight(_v: number, face: number, rise: number, depth: number, airAt: number, dashAt = -1): PadResult {
+  let x = 0, y = 0, s: number = MOMENTUM.padLaunchSpeed, vy: number = MOMENTUM.padLaunchVy, t = 0, air = airAt >= 0, dash = dashAt >= 0, glide = 0;
   for (let i = 0; i < 1200; i++) {
     t += DT;
     if (s < MOMENTUM.sprintSpeed) s = Math.min(MOMENTUM.sprintSpeed, s + FEEL.airStrafeAcceleration * DT);
@@ -211,4 +212,39 @@ export function flatKitReach(dh: number): { reach: number; how: string; jump: nu
 export function kitHeights(): { jump: number; fallOff: number } {
   const g = 2 * MOMENTUM.gravity;
   return { jump: (MOMENTUM.jumpVy ** 2 + MOMENTUM.airJumpVy ** 2) / g, fallOff: 2 * MOMENTUM.airJumpVy ** 2 / g };
+}
+
+/**
+ * SLIDE OFF · JUMP · JUMP · DASH (the big drop): the runner slides off the lip under a bar that
+ * runs `barPast` m out over the drop (no jump fits under it), falls, then air jumps twice (falling
+ * off keeps both) once clear of the bar, and dashes. At takeoff speed v: the middle of the widest
+ * dash-timing window, over the given air-jump times (the first only past the bar). `fine` searches
+ * every pair (the checker); otherwise a quick search (the bot, at the lip).
+ */
+export function slideOffPlan(v: number, gap: number, dh: number, depth: number, barPast: number, fine = false): { a: number; b: number; d: number; width: number } | null {
+  const minA = (barPast + 0.5) / Math.max(v, 1), step = fine ? 0.05 : 0.1, dStep = fine ? 0.03 : 0.04;
+  let best: { a: number; b: number; d: number; width: number } | null = null;
+  const firsts = fine ? [] as number[] : [minA + 0.05];
+  if (fine) for (let a = minA; a <= 1.2; a += step) firsts.push(a);
+  for (const a of firsts) for (let b = a + 0.15; b <= 1.9; b += step) {
+    let run = 0, start = 0;
+    const flush = (end: number) => { if (run > 0 && (!best || run * dStep > best.width)) best = { a, b, d: start + (end - start) / 2, width: run * dStep }; run = 0; };
+    for (let d = a; d <= 2.2; d += dStep) {
+      if (kitFlight({ v, vy: 0, jumps: [a, b], dashAt: d }, gap, dh, depth).outcome === 'ok') { if (run === 0) start = d; run++; }
+      else flush(d - dStep);
+    }
+    flush(2.2);
+  }
+  return best;
+}
+
+/** Can the big drop be landed without the second air jump, or without the dash? (reported, not required) */
+export function slideOffKinds(v: number, gap: number, dh: number, depth: number, barPast: number): { oneJump: boolean; noDash: boolean } {
+  const minA = (barPast + 0.5) / Math.max(v, 1);
+  let oneJump = false, noDash = false;
+  for (let a = minA; a <= 1.4 && !(oneJump && noDash); a += 0.05) {
+    for (let d = a; d <= 2.2 && !oneJump; d += 0.03) if (kitFlight({ v, vy: 0, jumps: [a], dashAt: d }, gap, dh, depth).outcome === 'ok') oneJump = true;
+    for (let b = a + 0.15; b <= 1.9 && !noDash; b += 0.05) if (kitFlight({ v, vy: 0, jumps: [a, b], dashAt: -1 }, gap, dh, depth).outcome === 'ok') noDash = true;
+  }
+  return { oneJump, noDash };
 }

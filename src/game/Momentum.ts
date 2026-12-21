@@ -66,9 +66,13 @@ export const MOMENTUM = {
    * is kept, so falling still allows a double jump. (A jump from the ground leaves one.)
    */
   fallAirJumps: 2,
-  /** Launch pad (race): vertical speed, plus a push along the pad's direction (m/s). */
+  /**
+   * Launch pad (race): vertical speed, and the horizontal speed along the pad's direction. The
+   * horizontal speed is SET, whatever the runner arrived with, so every launch flies the same
+   * arc and the LAUNCH · DASH block needs its dash at any entry speed.
+   */
   padLaunchVy: 16,
-  padLaunchPush: 3,
+  padLaunchSpeed: 15.5,
 } as const;
 
 /** Speed stages for the meter: [name, minimum m/s]. The top stage is FLOWSTATE (2x sprint). */
