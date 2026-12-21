@@ -29,9 +29,12 @@ import { airSpeedStep, groundSpeedStep, MOMENTUM, normalLandingSpeed, skillGain,
 import { flight, sendReach, slideRunup, takeoff } from '../duel/GauntletLimits';
 import { applyPad, moveWithCollision, padUnder, standBlocked, type MoveResult, type MoverState, type SpeedPad } from '../MoveCollide';
 import type { RaceDeck, RaceHalf, RaceLayout, RaceLink, RaceRamp, RaceSlot } from './RaceCourse';
-import { bestDriftPlan, padPlan } from './RaceLimits';
+import { bestDriftPlan, padPlan, type Barrier } from './RaceLimits';
+import { flightBarriers } from './RaceCourse';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
+/** 'beginner' is the checker's yardstick, not a menu option: the blue line run cleanly at a human pace. */
+export type BotProfileName = BotDifficulty | 'beginner';
 export const BOT_DIFFICULTIES: BotDifficulty[] = ['easy', 'normal', 'hard'];
 
 const DT = 1 / 120;
@@ -156,7 +159,7 @@ export class RacerBody {
     let landed = false;
     if (support || !isNaN(rampTop)) {
       p.y = (support ? support.max.y : rampTop) + EYE; landed = !this.grounded; v.y = 0; this.grounded = true; this.coyote = FEEL.coyoteTime; this.airJumps = 1;
-    } else { p.y = ny; this.grounded = false; this.coyote = Math.max(0, this.coyote - dt); }
+    } else { if (this.grounded) this.airJumps = MOMENTUM.fallAirJumps; p.y = ny; this.grounded = false; this.coyote = Math.max(0, this.coyote - dt); }
     // Pads, once per visit.
     this.padFired = null;
     if (this.pads.length) {
@@ -207,8 +210,9 @@ interface Profile {
   /** View turn rate (rad/s). */
   turnRate: number;
 }
-const PROFILES: Record<BotDifficulty, Profile> = {
-  easy: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.5, 1.4], hesitate: 0.3, hesitateTime: [0.25, 0.6], timingNoise: 0, reaction: [0.5, 0.9], slideHubs: false, turnRate: 4 },
+const PROFILES: Record<BotProfileName, Profile> = {
+  beginner: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.3, 0.7], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0, reaction: [0.3, 0.3], slideHubs: false, turnRate: 6 },
+  easy: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.5, 1.4], hesitate: 0.9, hesitateTime: [0.3, 0.38], timingNoise: 0, reaction: [0.9, 1.2], slideHubs: false, turnRate: 4 },
   normal: { fastChance: [0.95, 0.85, 0.75, 0.7, 0.75, 0.9], fumble: 0.08, perfect: 0.5, takeoff: [0.3, 0.9], hesitate: 0.08, hesitateTime: [0.15, 0.35], timingNoise: 0.04, reaction: [0.3, 0.5], slideHubs: false, turnRate: 6 },
   hard: { fastChance: [1, 1, 1, 1, 1, 1], fumble: 0.03, perfect: 0.85, takeoff: [0.2, 0.5], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0.025, reaction: [0.18, 0.3], slideHubs: true, turnRate: 8 },
 };
@@ -249,6 +253,8 @@ export class RaceBot {
   private accumulator = 0;
   private air: { t: number; plan: Plan | null; airDone: boolean; dashDone: boolean; perfect: boolean; link: RaceLink; aimLat?: number; aimAlong?: number } | null = null;
   private readonly slots: RaceSlot[];
+  /** Walls each drift send can meet, in that send's frame (lateral from the lip's lane centre). */
+  private readonly barriers = new Map<RaceLink, Barrier[]>();
   private readonly pads: SpeedPad[];
   /** Line per section for this race (true = orange), and the reaction to GO. */
   private readonly lines: boolean[];
@@ -263,13 +269,14 @@ export class RaceBot {
   section = 0;
   input: RacerInput = { forward: false, slideHeld: false, jumpPress: false, slidePress: false, dash: false };
 
-  constructor(layout: RaceLayout, readonly half: RaceHalf, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], pads: SpeedPad[] = [], seed = 1) {
+  constructor(layout: RaceLayout, readonly half: RaceHalf, readonly difficulty: BotProfileName, colliders: THREE.Box3[], ramps: RampSurface[], pads: SpeedPad[] = [], seed = 1) {
     this.body = new RacerBody(colliders, ramps, pads);
     this.profile = PROFILES[difficulty];
     for (const d of layout.decks) this.decks.set(d.id, d);
     for (const r of layout.ramps) this.ramps.set(r.id, r);
     this.rngState = seed * 7919 + 17;
     this.slots = layout.slots.filter(sl => sl.side === half.side || sl.side === 'shared');
+    for (const k of half.links) if (k.drift !== undefined) this.barriers.set(k, flightBarriers(layout, half.side, k));
     this.pads = pads;
     this.lines = half.sections.map((_, i) => this.rand() < (this.profile.fastChance[i] ?? 1));
     this.reaction = this.profile.reaction[0] + this.rand() * (this.profile.reaction[1] - this.profile.reaction[0]);
@@ -540,7 +547,8 @@ export class RaceBot {
         const sgn = k.dir;
         const rel = (w: number) => (w - here) * (k.axis === 'x' ? 1 : 1);
         const aim = centre + k.drift;
-        const best = bestDriftPlan(t.v, t.vy, gap, dh, depth, rel(aim), Math.min(rel(d0), rel(d1)), Math.max(rel(d0), rel(d1)), this.profile.turnRate, Math.max(0, offset));
+        const shift = centre - here, walls = (this.barriers.get(k) ?? []).map(w => ({ ...w, l0: w.l0 + shift, l1: w.l1 + shift }));
+        const best = bestDriftPlan(t.v, t.vy, gap, dh, depth, rel(aim), Math.min(rel(d0), rel(d1)), Math.max(rel(d0), rel(d1)), this.profile.turnRate, Math.max(0, offset), walls);
         plan = best.plan;
         aimLat = aim; aimAlong = this.nearEdge(to, k) + sgn * depth / 2;
       } else plan = planSend(t.v, t.vy, gap, dh, depth, Math.max(0, offset));

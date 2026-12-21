@@ -17,15 +17,18 @@
  *   slots:  a standing runner is blocked, a sliding one fits, nobody jumps over,
  *           and there is room to get low before and to jump after;
  *   the needle: two runners cannot fit side by side (they would bump);
+ *   barriers: each runner keeps to its own half. A barrier never stands on a surface the
+ *           side it stops uses, tops a jump plus an air jump, cannot be slipped under,
+ *           and drift sends are planned around them (a flight into one does not count);
  * then proves the halves are equal: B's geometry is A's reflected across z = 0,
  * shared pieces are symmetric, every number the check derives for A is derived
  * identically for B, and the race bot posts identical times on both halves.
  */
 import * as THREE from 'three';
-import { buildRaceCourse, NEEDLE_WIDTH, RACE_BUMP_RADIUS, RACE_LAYOUT, SLOT_CLEAR, SLOT_TOP, type RaceDeck, type RaceHalf, type RaceLayout, type RaceLink, type RaceRamp, type Side } from '../src/game/race/RaceCourse';
+import { buildRaceCourse, flightBarriers, NEEDLE_WIDTH, RACE_BUMP_RADIUS, RACE_LAYOUT, SLOT_CLEAR, SLOT_TOP, wallStops, type RaceDeck, type RaceHalf, type RaceLayout, type RaceLink, type RaceRamp, type Side } from '../src/game/race/RaceCourse';
 import { beginnerLanding, flight, planGap, plainReach, sendLanding, sendReach, slideRunup, takeoff, type RunupSegment } from '../src/game/duel/GauntletLimits';
 import { driftLanding, padFlight, padPlan } from '../src/game/race/RaceLimits';
-import { RaceBot, type BotDifficulty } from '../src/game/race/RaceBot';
+import { RaceBot, type BotProfileName } from '../src/game/race/RaceBot';
 import { MOMENTUM, skillGain } from '../src/game/Momentum';
 import { BODY } from '../src/game/MoveCollide';
 
@@ -166,12 +169,12 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
         // 2D: the aim is `drift` to the side of the takeoff lane centre; the landing deck's lateral span relative to it.
         const lip = byId.get(link.from)!, [l0, l1] = latSpan(lip, link.axis), centre = (l0 + l1) / 2, [d0, d1] = latSpan(b, link.axis);
         const latMin = d0 - centre, latMax = d1 - centre;
-        const dw = driftLanding([V, hot], gap, dh, depth, link.drift, latMin, latMax);
+        const dw = driftLanding([V, hot], gap, dh, depth, link.drift, latMin, latMax, 0.25, undefined, flightBarriers(layout, half.side, link));
         w = dw;
         // Normalised to the drift's handedness, so A's and B's mirrored numbers compare directly.
         const sgn = Math.sign(link.drift) || 1;
         rec.numbers.push(link.drift * sgn, Math.min(latMin * sgn, latMax * sgn), Math.max(latMin * sgn, latMax * sgn), dw.landX, dw.time);
-        driftNote = ` · drift ${link.drift.toFixed(1)} m across (2D, steer + dash toward the aim)`;
+        driftNote = ` · drift ${link.drift.toFixed(1)} m across (2D, steer + dash toward the aim, clear of every barrier)`;
       } else w = sendLanding([V, hot], gap, dh, depth);
       sendResults[index] = { landSpeed: w.landSpeed, V };
       rec.numbers.push(V, hot, base, skilled, w.landSpeed, w.ok ? 1 : 0, boosted ? 1 : 0, unboosted);
@@ -220,6 +223,33 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
     const on = layout.decks.some(d => mine(d.side) && Math.abs(d.top - p.top) < 1e-6 && p.minX >= Math.min(d.x0, d.x1) - 1e-6 && p.maxX <= Math.max(d.x0, d.x1) + 1e-6 && p.minZ >= Math.min(d.z0, d.z1) - 1e-6 && p.maxZ <= Math.max(d.z0, d.z1) + 1e-6);
     if (!on) fail(`pad ${p.id} is not on a deck`);
   }
+  // Barriers that stop this side: never on a surface it uses, too tall to jump, nothing to slip under.
+  for (const w of layout.walls) {
+    if (w.kind !== 'barrier' || !wallStops(w, half.side)) continue;
+    const wx0 = Math.min(w.x0, w.x1), wx1 = Math.max(w.x0, w.x1), wz0 = Math.min(w.z0, w.z1), wz1 = Math.max(w.z0, w.z1);
+    const surfaces: { id: string; x0: number; x1: number; z0: number; z1: number; lo: number; hi: number }[] = [
+      ...layout.decks.filter(d => mine(d.side)).map(d => ({ id: d.id, x0: Math.min(d.x0, d.x1), x1: Math.max(d.x0, d.x1), z0: Math.min(d.z0, d.z1), z1: Math.max(d.z0, d.z1), lo: d.top, hi: d.top })),
+      // A ramp counts by the stretch of it near the wall (its height there), not its whole drop.
+      ...layout.ramps.filter(r => mine(r.side)).map(r => {
+        const wa0 = r.axis === 'x' ? wx0 : wz0, wa1 = r.axis === 'x' ? wx1 : wz1;
+        const a0 = Math.max(Math.min(r.sA, r.sB), wa0 - 3), a1 = Math.min(Math.max(r.sA, r.sB), wa1 + 3), l0 = Math.min(r.lat0, r.lat1), l1 = Math.max(r.lat0, r.lat1);
+        if (a1 < a0) return null;
+        const at = (s: number) => r.yA + (s - r.sA) * (r.yB - r.yA) / (r.sB - r.sA), y0 = at(a0), y1 = at(a1);
+        return r.axis === 'x' ? { id: r.id, x0: a0, x1: a1, z0: l0, z1: l1, lo: Math.min(y0, y1), hi: Math.max(y0, y1) } : { id: r.id, x0: l0, x1: l1, z0: a0, z1: a1, lo: Math.min(y0, y1), hi: Math.max(y0, y1) };
+      }).filter((f): f is NonNullable<typeof f> => !!f),
+    ];
+    let near = -Infinity, nearLow = Infinity;
+    for (const f of surfaces) {
+      const ox = Math.min(wx1, f.x1) - Math.max(wx0, f.x0), oz = Math.min(wz1, f.z1) - Math.max(wz0, f.z0);
+      if (ox > 0.01 && oz > 0.01 && w.y1 > f.lo && w.y0 < f.hi + 1.7) fail(`barrier ${w.id} stands on ${f.id}, which side ${half.side} uses`);
+      const gx = Math.max(0, f.x0 - wx1, wx0 - f.x1), gz = Math.max(0, f.z0 - wz1, wz0 - f.z1);
+      if (Math.hypot(gx, gz) < 3) { near = Math.max(near, f.hi); nearLow = Math.min(nearLow, f.lo); }
+    }
+    if (near > -Infinity) {
+      if (w.y1 < near + JUMP_HEIGHT + 1) fail(`barrier ${w.id}: top ${(w.y1 - near).toFixed(1)} m over the surface beside it, a jump and air jump reach ${JUMP_HEIGHT.toFixed(2)}`);
+      if (w.y0 > nearLow - 0.5) fail(`barrier ${w.id}: a runner could slip under it`);
+    }
+  }
   // Gate respawns stand on a deck; void heights sit under every surface of their section.
   for (const [i, g] of half.gates.entries()) {
     const d = layout.decks.find(k => g.respawn.x > Math.min(k.x0, k.x1) && g.respawn.x < Math.max(k.x0, k.x1) && g.respawn.z > Math.min(k.z0, k.z1) && g.respawn.z < Math.max(k.z0, k.z1) && Math.abs(k.top + 1.72 - g.respawn.y) < 0.05);
@@ -249,10 +279,10 @@ function checkNeedle(layout: RaceLayout): boolean {
 }
 
 /** Race bot time on one half (the movement model, not a playtest). */
-function botTime(layout: RaceLayout, side: Side, difficulty: BotDifficulty, seed: number): { time: number; falls: number; perfects: number } {
+function botTime(layout: RaceLayout, side: Side, difficulty: BotProfileName, seed: number): { time: number; falls: number; perfects: number } {
   const course = buildRaceCourse(layout);
   const half = layout.halves[side];
-  const bot = new RaceBot(layout, half, difficulty, course.colliders, course.ramps, course.pads, seed);
+  const bot = new RaceBot(layout, half, difficulty, course.collidersFor(side), course.ramps, course.pads, seed);
   const prev = bot.body.position.clone();
   let gates = 0, falls = 0, t = 0;
   bot.frozen = bot.reaction;
@@ -313,6 +343,9 @@ export function runRaceCheck(): boolean {
       geomCount++;
     }
   }
+  // Side-owned walls (the soft walls) mirror to the rival's, with the side they stop flipped.
+  mirrorOf(layout.walls, (w, m) => Math.max(Math.abs(m.x0 - w.x0), Math.abs(m.x1 - w.x1), Math.abs(m.z0 + w.z1), Math.abs(m.z1 + w.z0), Math.abs(m.y0 - w.y0), Math.abs(m.y1 - w.y1), (w.blocks ? (m.blocks === 'B' ? 0 : 1) : (m.blocks ? 1 : 0))),
+    () => 0, 'wall');
   mirrorOf(layout.pads, (p, m) => Math.max(Math.abs(m.minX - p.minX), Math.abs(m.maxX - p.maxX), Math.abs(m.minZ + p.maxZ), Math.abs(m.maxZ + p.minZ), Math.abs(m.top - p.top), Math.abs(m.dirX - p.dirX), Math.abs(m.dirZ + p.dirZ)),
     p => Math.abs(p.minZ + p.maxZ), 'pad');
   // Equality proof 2: every derived number matches link by link.
@@ -326,7 +359,7 @@ export function runRaceCheck(): boolean {
   // Equality proof 3: the race bot runs both halves in identical times.
   const times: string[] = [];
   let botDiff = 0;
-  for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
+  for (const d of ['easy', 'normal', 'hard'] as BotProfileName[]) {
     const ta = botTime(layout, 'A', d, 7), tb = botTime(layout, 'B', d, 7);
     botDiff = Math.max(botDiff, Math.abs(ta.time - tb.time));
     times.push(`${d} ${ta.time.toFixed(2)} s / ${tb.time.toFixed(2)} s (${ta.falls} fall${ta.falls === 1 ? '' : 's'}, ${ta.perfects} perfect)`);
@@ -337,6 +370,14 @@ export function runRaceCheck(): boolean {
   if (!equal) ok = false;
   console.log('\nRace bot times, side A / side B (simulated from the movement model, not a playtest):');
   for (const t of times) console.log('  ' + t);
+  // Beginner yardstick: the blue line run cleanly at a human pace. Easy must be 5-10 s slower,
+  // over a spread of seeds (it varies race to race).
+  const beginner = botTime(layout, 'A', 'beginner', 1).time;
+  const easy = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(sd => botTime(layout, 'A', 'easy', sd).time);
+  const eMin = Math.min(...easy), eMax = Math.max(...easy), eMed = [...easy].sort((a, b) => a - b)[5];
+  const easyOk = eMin >= beginner + 5 && eMax <= beginner + 10;
+  console.log(`  beginner blue line ${beginner.toFixed(2)} s · easy over 10 races ${eMin.toFixed(1)}-${eMax.toFixed(1)} s (median ${eMed.toFixed(1)}): +${(eMin - beginner).toFixed(1)} to +${(eMax - beginner).toFixed(1)} s ${easyOk ? 'ok (5-10 s slower)' : 'FAIL (must be 5-10 s slower)'}`);
+  if (!easyOk) ok = false;
   console.log(`  route ${A.routeLength.toFixed(0)} m`);
   console.log(ok ? '\nRace layout check PASSED' : '\nRace layout check FAILED');
   return ok;

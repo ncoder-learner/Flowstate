@@ -21,6 +21,8 @@ const TIMINGS: number[] = [];
 for (let t = 0.05; t <= 2.0; t += 0.03) TIMINGS.push(t);
 
 export interface DriftSpec { v: number; vy: number; airAt: number; dashAt: number; turnRate?: number }
+/** A wall in the flight's frame: along a0..a1 from the takeoff edge, lateral l0..l1 from the lane centre, height y0..y1 above the takeoff surface. */
+export interface Barrier { a0: number; a1: number; l0: number; l1: number; y0: number; y1: number }
 export interface DriftResult { outcome: FlightOutcome; landSpeed: number; time: number; landX: number; landLat: number }
 
 /**
@@ -28,7 +30,7 @@ export interface DriftResult { outcome: FlightOutcome; landSpeed: number; time: 
  * x = gap..gap+depth and lateral latMin..latMax, `dh` above the takeoff surface.
  * The runner aims at (gap + depth/2, aimLat).
  */
-export function driftFlight(spec: DriftSpec, gap: number, dh: number, depth: number, aimLat: number, latMin: number, latMax: number, offset = 0): DriftResult {
+export function driftFlight(spec: DriftSpec, gap: number, dh: number, depth: number, aimLat: number, latMin: number, latMax: number, offset = 0, barriers: readonly Barrier[] = []): DriftResult {
   const run = MOMENTUM.sprintSpeed, turn = (spec.turnRate ?? HUMAN_TURN_RATE) * DT;
   let x = -offset, z = 0, y = 0, vx = spec.v, vz = 0, vy = spec.vy, yaw = 0, glide = 0, t = 0, air = spec.airAt >= 0, dash = spec.dashAt >= 0;
   const aimX = gap + depth / 2;
@@ -52,6 +54,8 @@ export function driftFlight(spec: DriftSpec, gap: number, dh: number, depth: num
     const nx = x + vx * DT, nz = z + vz * DT, ny = y + vy * DT;
     const overDeckLat = nz >= latMin - OVERHANG && nz <= latMax + OVERHANG;
     if (x < gap && nx >= gap && ny < dh + 0.04 && overDeckLat) return { outcome: 'face', landSpeed: Math.hypot(vx, vz), time: t, landX: nx, landLat: nz };
+    for (const b of barriers) if (nx > b.a0 - OVERHANG && nx < b.a1 + OVERHANG && nz > b.l0 - OVERHANG && nz < b.l1 + OVERHANG && ny < b.y1 && ny + 1.66 > b.y0)
+      return { outcome: 'face', landSpeed: Math.hypot(vx, vz), time: t, landX: nx, landLat: nz };
     if (vy <= 0 && y >= dh - 0.06 && ny <= dh) {
       const along = nx >= gap - OVERHANG && nx <= gap + depth + OVERHANG;
       const outcome: FlightOutcome = !overDeckLat ? (nx < gap ? 'short' : 'long') : nx < gap - OVERHANG ? 'short' : nx > gap + depth + OVERHANG ? 'long' : along ? 'ok' : 'long';
@@ -66,12 +70,12 @@ export function driftFlight(spec: DriftSpec, gap: number, dh: number, depth: num
 export interface DriftWindow { ok: boolean; detail: string; landSpeed: number; landX: number; time: number; best: { airAt: number; dashAt: number } | null }
 
 /** Like GauntletLimits.sendLanding, for a drift send: a >= minWindow timing window at every takeoff speed. */
-export function driftLanding(speeds: number[], gap: number, dh: number, depth: number, aimLat: number, latMin: number, latMax: number, minWindow = 0.25, turnRate = HUMAN_TURN_RATE): DriftWindow {
+export function driftLanding(speeds: number[], gap: number, dh: number, depth: number, aimLat: number, latMin: number, latMax: number, minWindow = 0.25, turnRate = HUMAN_TURN_RATE, barriers: readonly Barrier[] = []): DriftWindow {
   let worst = Infinity, worstAt = 0, landSpeed = 0, landX = 0, time = 0, best0: { airAt: number; dashAt: number } | null = null;
   for (const [k, v] of speeds.entries()) {
-    const w = bestDriftPlan(v, MOMENTUM.slideJumpVy, gap, dh, depth, aimLat, latMin, latMax, turnRate);
+    const w = bestDriftPlan(v, MOMENTUM.slideJumpVy, gap, dh, depth, aimLat, latMin, latMax, turnRate, 0, barriers);
     if (k === 0 && w.plan) {
-      const mid = driftFlight({ v, vy: MOMENTUM.slideJumpVy, ...w.plan, turnRate }, gap, dh, depth, aimLat, latMin, latMax);
+      const mid = driftFlight({ v, vy: MOMENTUM.slideJumpVy, ...w.plan, turnRate }, gap, dh, depth, aimLat, latMin, latMax, 0, barriers);
       landSpeed = mid.landSpeed; landX = mid.landX; time = mid.time; best0 = w.plan;
     }
     if (w.width < worst) { worst = w.width; worstAt = v; }
@@ -80,9 +84,9 @@ export function driftLanding(speeds: number[], gap: number, dh: number, depth: n
 }
 
 /** Widest dash-timing window (with or without an air jump first), or air-jump window with no dash; its middle. */
-export function bestDriftPlan(v: number, vy: number, gap: number, dh: number, depth: number, aimLat: number, latMin: number, latMax: number, turnRate = HUMAN_TURN_RATE, offset = 0): { width: number; plan: { airAt: number; dashAt: number } | null } {
+export function bestDriftPlan(v: number, vy: number, gap: number, dh: number, depth: number, aimLat: number, latMin: number, latMax: number, turnRate = HUMAN_TURN_RATE, offset = 0, barriers: readonly Barrier[] = []): { width: number; plan: { airAt: number; dashAt: number } | null } {
   let width = 0, plan: { airAt: number; dashAt: number } | null = null;
-  const lands = (airAt: number, dashAt: number) => driftFlight({ v, vy, airAt, dashAt, turnRate }, gap, dh, depth, aimLat, latMin, latMax, offset).outcome === 'ok';
+  const lands = (airAt: number, dashAt: number) => driftFlight({ v, vy, airAt, dashAt, turnRate }, gap, dh, depth, aimLat, latMin, latMax, offset, barriers).outcome === 'ok';
   const consider = (values: number[], make: (t: number) => { airAt: number; dashAt: number }) => {
     let run = 0, start = 0;
     for (let i = 0; i <= values.length; i++) {

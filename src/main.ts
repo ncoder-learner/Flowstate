@@ -1079,7 +1079,7 @@ function movePlayer(dt:number){
  if(support){position.y=support.max.y+1.7;landed=!grounded;velocity.y=0;grounded=true;coyote=FEEL.coyoteTime;airJumps=1;}
  else if(!isNaN(rampTop)){position.y=rampTop+1.7;landed=!grounded;velocity.y=0;grounded=true;coyote=FEEL.coyoteTime;airJumps=1;}
  else if(y<=1.7&&!gauntletRun){position.y=1.7;landed=!grounded;velocity.y=0;grounded=true;coyote=FEEL.coyoteTime;airJumps=1;}
- else{position.y=y;grounded=false;coyote=Math.max(0,coyote-dt);}
+ else{if(grounded)airJumps=MOMENTUM.fallAirJumps;position.y=y;grounded=false;coyote=Math.max(0,coyote-dt);}
  if(!grounded&&wasGrounded)fallStartY=position.y;
  // Race pads: boost (speed) or launch (up). Once per visit.
  if(gauntletRun&&racePads.length){const pad=padUnder(racePads,position,grounded);if(pad&&pad.id!==lastPadId){applyPad(pad,velocity);if(pad.kind==='launch'){grounded=false;coyote=0;airJumps=1;sliding=false;sound(440,.16,'sine',.055);note('LAUNCH // AIR JUMP AT THE TOP');}else{sound(620,.12,'sawtooth',.04);note('BOOST // +'+Math.round(MOMENTUM.padBoost)+' M/S');}}lastPadId=pad?pad.id:'';}

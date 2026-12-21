@@ -60,25 +60,28 @@ const DIFFICULTY_NAME: Record<BotDifficulty, string> = { easy: 'EASY', normal: '
 
 const rivalGeometry = { body: new THREE.CapsuleGeometry(0.3, 1.0, 4, 10), visor: new THREE.BoxGeometry(0.42, 0.12, 0.2), halo: new THREE.TorusGeometry(0.55, 0.05, 6, 24) };
 const rivalMaterial = {
-  body: new THREE.MeshStandardMaterial({ color: 0xff3d6e, emissive: 0x5a0f22, roughness: 0.45, metalness: 0.3 }),
+  // Bright and glowing: the rival's half is dimmed, the rival itself must pop.
+  body: new THREE.MeshStandardMaterial({ color: 0xff3d6e, emissive: 0xc2214a, roughness: 0.45, metalness: 0.3 }),
   visor: new THREE.MeshBasicMaterial({ color: 0xffd6e0 }),
   halo: new THREE.MeshBasicMaterial({ color: 0xff3d6e }),
 };
 
-const RIVAL_EMISSIVE = 0x5a0f22, RIVAL_FLASH = 0xffb3c6;
+const RIVAL_EMISSIVE = 0xc2214a, RIVAL_FLASH = 0xffd6e0;
 
 function runner(p: THREE.Vector3): RaceRunner { return { gates: 0, finished: false, time: 0, respawns: 0, progress: 0, previous: p.clone() }; }
 
 export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): RaceRun {
   const course = buildRaceCourse(RACE_LAYOUT);
   host.world.add(course.root);
+  // The player is side A: the shared colliders plus A's soft walls (the rival's exits).
   for (const c of course.colliders) host.colliders.push(c);
+  for (const c of course.blockers.A) host.colliders.push(c);
   for (const r of course.ramps) host.ramps.push(r);
   const A = course.layout.halves.A, B = course.layout.halves.B;
   const start = new THREE.Vector3(A.start.x, A.start.top + 1.72, A.start.z);
   host.placePlayer(start, A.start.yaw);
   if (host.pads) for (const p of course.pads) host.pads.push(p);
-  const bot = new RaceBot(course.layout, B, difficulty, course.colliders, course.ramps, course.pads, Math.floor(Math.random() * 1e6) + 1);
+  const bot = new RaceBot(course.layout, B, difficulty, course.collidersFor('B'), course.ramps, course.pads, Math.floor(Math.random() * 1e6) + 1);
   // Rival runner: crimson capsule, visor, halo, name tag.
   const rivalMesh = new THREE.Group();
   const rivalBody = new THREE.Mesh(rivalGeometry.body, rivalMaterial.body);
@@ -109,7 +112,7 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
 
 export function disposeRaceRun(run: RaceRun, host: GauntletHost): void {
   run.course.dispose();
-  const owned = new Set(run.course.colliders);
+  const owned = new Set([...run.course.colliders, ...run.course.blockers.A]);
   for (let i = host.colliders.length - 1; i >= 0; i--) if (owned.has(host.colliders[i])) host.colliders.splice(i, 1);
   const ownedRamps = new Set(run.course.ramps);
   for (let i = host.ramps.length - 1; i >= 0; i--) if (ownedRamps.has(host.ramps[i])) host.ramps.splice(i, 1);

@@ -61,6 +61,11 @@ export const MOMENTUM = {
   dashCooldown: 1.0,
   /** Boost pad (race): adds this much speed, with the same diminishing returns as other skill gains. */
   padBoost: 6,
+  /**
+   * Air jumps after walking or sliding off an edge without jumping: the unused ground jump
+   * is kept, so falling still allows a double jump. (A jump from the ground leaves one.)
+   */
+  fallAirJumps: 2,
   /** Launch pad (race): vertical speed, plus a push along the pad's direction (m/s). */
   padLaunchVy: 16,
   padLaunchPush: 3,
