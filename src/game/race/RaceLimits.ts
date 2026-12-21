@@ -6,10 +6,15 @@
  *   driftFlight / driftLanding: a send whose landing aim is off to the side (THE X,
  *     the funnel): forward is held toward the aim, the view turns toward it at a
  *     human rate, and the air dash fires along the view, so it redirects the run.
- *   padFlight / padLanding: a launch pad up onto a block whose face is `face`
- *     metres ahead: the pad sets the vertical speed and pushes along the run.
+ *   padFlight / padPlan: a launch pad up onto a block whose face is `face`
+ *     metres ahead: the pad sets the vertical speed and pushes along the run;
+ *     optional air jump and air dash.
+ *   kitFlight / flatKitReach: any sequence of air jumps and a dash from any takeoff,
+ *     including walking or sliding off an edge without jumping (which keeps both air
+ *     jumps, MOMENTUM.fallAirJumps): the checker proves no orange gap is cleared from
+ *     flat ground at sprint speed, however the kit is used.
  */
-import { airSpeedStep, MOMENTUM, skillGain } from '../Momentum';
+import { airSpeedStep, MOMENTUM, skillGain, slideEntrySpeed } from '../Momentum';
 import type { FlightOutcome } from '../duel/GauntletLimits';
 import { FEEL } from '../../config';
 
@@ -107,14 +112,16 @@ export interface PadResult { outcome: FlightOutcome; time: number; landX: number
  * Launch pad: the runner hits the pad at ground speed v, `face` metres before a
  * block whose top is `rise` above the pad and `depth` long. Optional air jump.
  */
-export function padFlight(v: number, face: number, rise: number, depth: number, airAt: number): PadResult {
-  let x = 0, y = 0, s = v + MOMENTUM.padLaunchPush, vy: number = MOMENTUM.padLaunchVy, t = 0, air = airAt >= 0;
+export function padFlight(v: number, face: number, rise: number, depth: number, airAt: number, dashAt = -1): PadResult {
+  let x = 0, y = 0, s = v + MOMENTUM.padLaunchPush, vy: number = MOMENTUM.padLaunchVy, t = 0, air = airAt >= 0, dash = dashAt >= 0, glide = 0;
   for (let i = 0; i < 1200; i++) {
     t += DT;
     if (s < MOMENTUM.sprintSpeed) s = Math.min(MOMENTUM.sprintSpeed, s + FEEL.airStrafeAcceleration * DT);
     s = airSpeedStep(s, DT);
-    if (i > 0) vy -= MOMENTUM.gravity * DT;
+    if (i > 0) vy -= MOMENTUM.gravity * (glide > 0 ? MOMENTUM.dashGlideGravity : 1) * DT;
     if (air && t >= airAt) { vy = MOMENTUM.airJumpVy; air = false; }
+    if (dash && t >= dashAt) { s += skillGain(MOMENTUM.dashBoost, s); vy = Math.max(vy, MOMENTUM.dashVy); glide = MOMENTUM.dashGlideTime; dash = false; }
+    if (glide > 0) glide = Math.max(0, glide - DT);
     const nx = x + s * DT, ny = y + vy * DT;
     if (x < face && nx >= face && ny < rise + 0.04) return { outcome: 'face', time: t, landX: nx, landSpeed: s };
     if (vy <= 0 && y >= rise - 0.06 && ny <= rise && nx >= face - OVERHANG) return { outcome: nx > face + depth + OVERHANG ? 'long' : 'ok', time: t, landX: nx, landSpeed: s };
@@ -124,13 +131,84 @@ export function padFlight(v: number, face: number, rise: number, depth: number, 
   return { outcome: 'long', time: t, landX: x, landSpeed: s };
 }
 
-/** Best launch-pad option at speed v: no air jump if that lands, else the middle of the air-jump window. */
-export function padPlan(v: number, face: number, rise: number, depth: number): { airAt: number; width: number } | null {
-  if (padFlight(v, face, rise, depth, -1).outcome === 'ok') return { airAt: -1, width: Infinity };
-  let run = 0, start = 0, best = 0, bestStart = 0;
-  for (let i = 0; i <= TIMINGS.length; i++) {
-    if (i < TIMINGS.length && padFlight(v, face, rise, depth, TIMINGS[i]).outcome === 'ok') { if (run === 0) start = i; run++; if (run > best) { best = run; bestStart = start; } }
-    else run = 0;
+/**
+ * Best launch-pad option at speed v. Without `useDash`: no air jump if that lands, else the
+ * middle of the air-jump window. With it: the middle of the widest dash-timing window (with
+ * or without an air jump first), the way a "LAUNCH · DASH" block is meant to be reached.
+ */
+export function padPlan(v: number, face: number, rise: number, depth: number, useDash = false): { airAt: number; dashAt: number; width: number } | null {
+  if (!useDash && padFlight(v, face, rise, depth, -1).outcome === 'ok') return { airAt: -1, dashAt: -1, width: Infinity };
+  let best = 0, plan: { airAt: number; dashAt: number } | null = null;
+  const consider = (make: (t: number) => { airAt: number; dashAt: number }, values: number[]) => {
+    let run = 0, start = 0;
+    for (let i = 0; i <= values.length; i++) {
+      const p = i < values.length ? make(values[i]) : null;
+      if (p && padFlight(v, face, rise, depth, p.airAt, p.dashAt).outcome === 'ok') { if (run === 0) start = i; run++; }
+      else if (run > 0) { if (run > best) { best = run; plan = make(values[start + Math.floor((run - 1) / 2)]); } run = 0; }
+    }
+  };
+  if (useDash) for (const a of [-1, 0.3, 0.5, 0.7]) consider(d => ({ airAt: a, dashAt: d }), TIMINGS.filter(d => a < 0 || d >= a));
+  else consider(a => ({ airAt: a, dashAt: -1 }), TIMINGS);
+  const p = plan as { airAt: number; dashAt: number } | null;
+  return p ? { ...p, width: best * 0.03 } : null;
+}
+
+/** Whether any launch from the pad at speed v lands without a dash (straight, or with an air jump). */
+export function padLandsWithoutDash(v: number, face: number, rise: number, depth: number): boolean {
+  if (padFlight(v, face, rise, depth, -1).outcome === 'ok') return true;
+  return TIMINGS.some(a => padFlight(v, face, rise, depth, a).outcome === 'ok');
+}
+
+// ---------------------------------------------------------------------------
+// Any kit sequence, and the most a runner can reach from flat ground at sprint
+// ---------------------------------------------------------------------------
+export interface KitSpec { v: number; vy: number; jumps: readonly number[]; dashAt: number }
+
+/** 1D flight (forward held) with any number of air jumps and one dash. */
+export function kitFlight(spec: KitSpec, gap: number, dh: number, depth: number): { outcome: FlightOutcome; landX: number; time: number; reach: number } {
+  let x = 0, y = 0, s = spec.v, vy = spec.vy, t = 0, glide = 0, j = 0, dash = spec.dashAt >= 0;
+  for (let i = 0; i < 1400; i++) {
+    t += DT;
+    if (s < MOMENTUM.sprintSpeed) s = Math.min(MOMENTUM.sprintSpeed, s + FEEL.airStrafeAcceleration * DT);
+    s = airSpeedStep(s, DT);
+    if (i > 0) vy -= MOMENTUM.gravity * (glide > 0 ? MOMENTUM.dashGlideGravity : 1) * DT;
+    if (j < spec.jumps.length && t >= spec.jumps[j]) { vy = MOMENTUM.airJumpVy; j++; }
+    if (dash && t >= spec.dashAt) { s += skillGain(MOMENTUM.dashBoost, s); vy = Math.max(vy, MOMENTUM.dashVy); glide = MOMENTUM.dashGlideTime; dash = false; }
+    const nx = x + s * DT, ny = y + vy * DT;
+    if (x < gap && nx >= gap && ny < dh + 0.04) return { outcome: 'face', landX: nx, time: t, reach: nx };
+    if (vy <= 0 && y >= dh - 0.06 && ny <= dh) return { outcome: nx < gap - OVERHANG ? 'short' : nx > gap + depth + OVERHANG ? 'long' : 'ok', landX: nx, time: t, reach: nx };
+    if (ny < dh - 0.06 && vy < 0) return { outcome: nx < gap ? 'short' : 'long', landX: nx, time: t, reach: x };
+    x = nx; y = ny; if (glide > 0) glide = Math.max(0, glide - DT);
   }
-  return best > 0 ? { airAt: TIMINGS[bestStart + Math.floor((best - 1) / 2)], width: best * 0.03 } : null;
+  return { outcome: 'long', landX: x, time: t, reach: x };
+}
+
+const COARSE: number[] = [];
+for (let t = 0.05; t <= 1.8; t += 0.05) COARSE.push(t);
+const reachOf = (spec: KitSpec, dh: number) => kitFlight(spec, 1e6, dh, 0).reach;
+
+/**
+ * Longest reach from flat ground at sprint speed with the whole kit, however it is used:
+ *   jump:     a slide started on the flat (its entry boost) into a slide-jump, air jump, dash;
+ *   fall-off: walking or sliding off the edge without jumping keeps both air jumps:
+ *             air jump, air jump, dash, at any timings.
+ * An orange gap must beat this by a margin: built speed (a chute, a pad, a chain) is needed.
+ */
+export function flatKitReach(dh: number): { reach: number; how: string; jump: number; fallOff: number } {
+  const slide = slideEntrySpeed(MOMENTUM.sprintSpeed, MOMENTUM.sprintSpeed);
+  const jv = slide + skillGain(MOMENTUM.slideJumpBoost, slide);
+  let jump = 0;
+  for (const a of COARSE) for (const d of COARSE) if (d >= a) jump = Math.max(jump, reachOf({ v: jv, vy: MOMENTUM.slideJumpVy, jumps: [a], dashAt: d }, dh));
+  let fallOff = 0;
+  for (const v of [MOMENTUM.sprintSpeed, slide]) for (const a of COARSE) for (const b of COARSE) {
+    if (b <= a) continue;
+    for (const d of COARSE) if (d >= a) fallOff = Math.max(fallOff, reachOf({ v, vy: 0, jumps: [a, b], dashAt: d }, dh));
+  }
+  return { reach: Math.max(jump, fallOff), how: jump >= fallOff ? 'slide-jump, air jump, dash' : 'fall off, air jump, air jump, dash', jump, fallOff };
+}
+
+/** Highest a runner's feet get: a jump and an air jump, or (falling off an edge) two air jumps. */
+export function kitHeights(): { jump: number; fallOff: number } {
+  const g = 2 * MOMENTUM.gravity;
+  return { jump: (MOMENTUM.jumpVy ** 2 + MOMENTUM.airJumpVy ** 2) / g, fallOff: 2 * MOMENTUM.airJumpVy ** 2 / g };
 }

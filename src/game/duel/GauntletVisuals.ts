@@ -405,7 +405,10 @@ export function makeLabel(text: string, color: string): THREE.Sprite | null {
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = 'rgba(8,10,24,0.75)'; ctx.fillRect(0, 8, 256, 48);
   ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.strokeRect(2, 10, 252, 44);
-  ctx.fillStyle = color; ctx.font = 'bold 28px "Arial Black", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // Shrink long text to fit the board.
+  let size = 28;
+  do { ctx.font = `bold ${size}px "Arial Black", Arial, sans-serif`; size -= 2; } while (size > 12 && ctx.measureText(text).width > 236);
   ctx.fillText(text, 128, 33);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

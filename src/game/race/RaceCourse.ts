@@ -10,25 +10,25 @@
  *   A starts north (z > 0) and runs south; B starts south and runs north.
  *
  *   LEG 1 (along z), each section a BLUE line (hops a plain jump clears) and an
- *   ORANGE line (needs built speed):
- *     01 LAUNCH     chute and send / stairs.
- *     02 SLOT RUN   boost pad, chute, slide under a slot, the long send /
- *                   slide under two slots on the stairs.
- *     03 THE CLIMB  launch pad up onto the tower, then the biggest send down onto
- *                   the crossing / hop up the stairs, drop down the cascade.
+ *   ORANGE line (needs built speed). Each orange line asks for its own combo:
+ *     01 LAUNCH     chute, then JUMP · JUMP · DASH off the lip / stairs.
+ *     02 SLOT RUN   boost pad, chute, slide under the slot at the very edge and
+ *                   jump straight out of the slide / slide under a slot on the stairs.
+ *     03 THE CLIMB  launch pad, then DASH at the top of the arc onto the tower; the
+ *                   big drop onto the crossing / hop up the stairs, drop down the cascade.
  *
  *   THE CROSSING (shared hub on z = 0): both land on it from opposite sides and
  *     turn east. The blue exits are on opposite halves, so the blue paths cross
  *     on the hub. Each orange chute starts on the RIVAL's half:
  *
  *   LEG 2 (along +x):
- *     04 THE X       both orange sends dash back across, so the two big jumps
+ *     04 THE X       both orange sends DASH back across, so the two big jumps
  *                    cross mid-air in front of each other.
- *     05 THE NEEDLE  both orange lines land on one shared funnel and merge into
- *                    a walled channel one runner wide: first in owns it, a bump
- *                    decides a tie. Blue stairs stay on each side.
- *     06 FINAL SEND  into the ARENA (placeholder until Phase 2), walled so it
- *                    catches a runner coming in at speed.
+ *     05 THE NEEDLE  STEER in the air onto one shared funnel, into a walled channel
+ *                    one runner wide (first in owns it, a bump decides a tie); its
+ *                    chute has no lip: JUMP AT THE BOTTOM, then air jump.
+ *     06 FINAL SEND  off the lip, then a DASH LATE in the fall onto a narrow BEAM that
+ *                    runs into the ARENA (src/game/arena builds the fight there).
  *
  * Every number is validated from the movement model (Momentum.ts, MoveCollide.ts
  * → GauntletLimits.ts / RaceLimits.ts). Layout changes bump RACE_LAYOUT.id.
@@ -47,6 +47,8 @@ export type Owner = Side | 'shared';
 export type Axis = 'x' | 'z';
 export type RaceDeckKind = 'main' | 'safe' | 'risk' | 'arena';
 export type RaceMove = Move | 'run' | 'pad';
+/** The one combo each orange section asks for (checked by the course checker, shown on its sign). */
+export type RaceCombo = 'kit' | 'slot-jump' | 'pad-dash' | 'drift' | 'steer' | 'bottom-jump' | 'beam-dash' | 'drop';
 export interface RaceDeck { id: string; side: Owner; section: number; kind: RaceDeckKind; x0: number; x1: number; z0: number; z1: number; top: number; thickness: number }
 /** A slope along `axis`: top is yA where that world coordinate is sA, yB where it is sB; lat0..lat1 is the other coordinate. */
 export interface RaceRamp { id: string; side: Owner; section: number; kind: 'safe' | 'risk'; axis: Axis; lat0: number; lat1: number; sA: number; yA: number; sB: number; yB: number }
@@ -58,6 +60,8 @@ export interface RaceLink {
   via?: string; runup?: string[]; chainFrom?: number; note?: string;
   /** Send across: the landing aim is this far sideways (world units on the lateral axis) from the takeoff lane centre. */
   drift?: number;
+  /** Orange: the combo this link asks for. */
+  combo?: RaceCombo;
 }
 /** A slide-under slot: a wall across the lane whose underside is SLOT_CLEAR above the deck. */
 export interface RaceSlot { id: string; side: Owner; section: number; axis: Axis; a0: number; a1: number; lat0: number; lat1: number; top: number }
@@ -71,7 +75,7 @@ export interface RacePad extends SpeedPad { side: Owner; section: number }
 /** A gate plane across the course: crossing `along` on `axis` moving in `dir`, within latC ± halfWidth. */
 export interface RaceGate { axis: Axis; dir: 1 | -1; along: number; latC: number; halfWidth: number; top: number; deck: string; respawn: { x: number; y: number; z: number; yaw: number } }
 export interface RaceSection { name: string; hint: string; voidY: number }
-export interface RaceSign { x: number; z: number; y: number; yaw: number; kind: SignKind }
+export interface RaceSign { x: number; z: number; y: number; yaw: number; kind: SignKind; text?: string }
 export interface RaceHalf {
   side: Side;
   links: RaceLink[];
@@ -92,7 +96,8 @@ export interface RaceLayout {
   walls: RaceWall[];
   pads: RacePad[];
   halves: Record<Side, RaceHalf>;
-  arena: { x: number; z: number; top: number; deck: string };
+  /** The arena's landing zone (deck 'arena'): centre, top, and its near edge in x. */
+  arena: { x: number; z: number; top: number; deck: string; near: number };
   crossing: { x: number; z: number; deck: string };
   needle: { x: number; z: number; top: number };
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -103,10 +108,12 @@ export const SLOT_CLEAR = 1.35;
 /** Slot wall top above the deck: higher than a jump plus an air jump reaches (~5.3 m). */
 export const SLOT_TOP = 7.5;
 /** The needle's channel, inside width: two runners side by side would overlap the bump radius. */
-export const NEEDLE_WIDTH = 1.5;
+export const NEEDLE_WIDTH = 1.75;
 /** Runner contact radius (centre to centre) for bumps. */
-export const RACE_BUMP_RADIUS = 0.9;
-const CHANNEL_WALL_HEIGHT = 1.4, GATE_WALL_HEIGHT = 6.5, ARENA_WALL_HEIGHT = 6;
+export const RACE_BUMP_RADIUS = 1.1;
+/** The final beam's width: narrow enough that the landing needs lining up. */
+export const BEAM_WIDTH = 2.4;
+const CHANNEL_WALL_HEIGHT = 1.4, GATE_WALL_HEIGHT = 6.5;
 /** Barrier top above the surface it guards: higher than a jump plus an air jump (~5.3 m). */
 export const BARRIER_HEIGHT = 7.5;
 
@@ -121,12 +128,16 @@ const ORANGE_U: Lane = [2, 10];
 // Leg 2 orange lanes, chosen so each swerve goes one way and lines up with the next piece:
 // the X chute sits just across the mirror plane (u 14), the X send lands in line with the
 // needle chute, and the final chute sits right beside the plane where the needle lets out.
-const X_U: Lane = [16, 23], O5_U: Lane = [-2, 6], O6_U: Lane = [6, 13];
+// The final chute runs right up to the mirror-plane barrier (no gap to fall into beside it).
+const X_U: Lane = [16, 23], O5_U: Lane = [-2, 6], O6_U: Lane = [6, 13.8];
 const HUB_HALF = 10, HUB_LENGTH = 30, GATE_IN = 10, RESPAWN_IN = 14, LIP = 6, BLUE_GAP = 4.5;
 /** Crossing hub, in leg-1 lanes: u -12..28 (x), 52 m deep (z). Leg 2 lane centre sits 14 m off the mirror plane. */
 const CROSS_U: Lane = [-12, 28], CROSS_DEPTH = 52, LEG2_OFFSET = 14;
-const ARENA_DEPTH = 60, ARENA_HALF = 30, FINISH_IN = 12;
-const START_TOP = 96;
+/** The arena's landing zone (the race finish): the rest of the arena is built by src/game/arena. */
+const ARENA_DEPTH = 24, ARENA_HALF = 30, FINISH_IN = 12, BEAM_LENGTH = 16;
+/** How far past the landing zone's near edge the whole arena reaches (for the bounds). */
+export const ARENA_REACH = 72;
+const START_TOP = 104;
 
 type BlueStep = { kind: 'gap'; drop: number } | { kind: 'drop'; drop: number } | { kind: 'ramp'; grade: number };
 interface SendSpec { drop: number; length: number; gap: number; dh: number; lip?: number }
@@ -156,7 +167,7 @@ function buildSideA() {
   };
   const hub = (id: string, section: number, f: Frame, sNear: number, top: number, length = HUB_LENGTH) =>
     addDeck(id, section, 'main', f, [-HUB_HALF, HUB_HALF], sNear, sNear + length, top);
-  const sign = (f: Frame, u: number, s: number, y: number, kind: SignKind) => { const p = point(f, u, s); signs.push({ ...p, y, yaw: yawOf(f.axis, f.dir), kind }); };
+  const sign = (f: Frame, u: number, s: number, y: number, kind: SignKind, text?: string) => { const p = point(f, u, s); signs.push({ ...p, y, yaw: yawOf(f.axis, f.dir), kind, ...(text ? { text } : {}) }); };
   const addSlot = (id: string, section: number, f: Frame, u: Lane, s: number, top: number, side: Owner = 'A') => {
     const r = box(rect(f, u[0] - 1, u[1] + 1, s, s + 1));
     slots.push({ id, side, section, axis: f.axis, a0: f.axis === 'z' ? r.z0 : r.x0, a1: f.axis === 'z' ? r.z1 : r.x1, lat0: f.axis === 'z' ? r.x0 : r.z0, lat1: f.axis === 'z' ? r.x1 : r.z1, top });
@@ -177,11 +188,16 @@ function buildSideA() {
     links.push({ from: fromId, to: lip.id, move: 'ramp', line: 'fast', section, axis: f.axis, dir: f.dir, via: chuteId });
     const mid = (lane[0] + lane[1]) / 2;
     sign(f, mid, sA - 2.5, yA + 3.4, 'risk-slide');
-    sign(f, mid, sB + lipLen - 0.5, yB + 3.6, 'risk-send');
     return { f, section, lip, chuteId, lane, sB, sLip: sB + lipLen, sLand: sB + lipLen + spec.gap, yLand: yB + spec.dh, yLip: yB };
   };
-  const send = (o: ReturnType<typeof orange>, toId: string, note: string, drift?: number) => {
-    links.push({ from: o.lip.id, to: toId, move: 'send', line: 'fast', section: o.section, axis: o.f.axis, dir: o.f.dir, runup: [o.chuteId, o.lip.id], note, ...(drift !== undefined ? { drift } : {}) });
+  const COMBO_TEXT: Record<RaceCombo, string> = {
+    kit: 'JUMP · JUMP · DASH', 'slot-jump': 'SLIDE UNDER · JUMP', 'pad-dash': 'LAUNCH · DASH', drift: 'DASH ACROSS',
+    steer: 'STEER TO THE NEEDLE', 'bottom-jump': 'JUMP AT THE BOTTOM', 'beam-dash': 'DASH LATE · BEAM', drop: 'BIG DROP · DASH',
+  };
+  const send = (o: ReturnType<typeof orange>, toId: string, note: string, combo: RaceCombo, drift?: number) => {
+    links.push({ from: o.lip.id, to: toId, move: 'send', line: 'fast', section: o.section, axis: o.f.axis, dir: o.f.dir, runup: [o.chuteId, o.lip.id], note, combo, ...(drift !== undefined ? { drift } : {}) });
+    const mid = (o.lane[0] + o.lane[1]) / 2, lipLen = o.sLip - o.sB;
+    sign(o.f, mid, o.sLip - Math.min(0.5, lipLen / 2), o.yLip + 3.6, 'risk-send', COMBO_TEXT[combo]);
     return links.length - 1;
   };
   /** Blue: platforms from s = sFrom (top yFrom) to s = sTo (top yTo); platform lengths share what the steps leave. A negative drop climbs. */
@@ -224,46 +240,48 @@ function buildSideA() {
   // ---- LEG 1: along -z, lanes centred on x = 0 ----
   const f1: Frame = { axis: 'z', dir: -1, origin: 0, latC: 0 };
   // 01 LAUNCH
-  sectionMeta.push({ name: 'LAUNCH', hint: 'SAFE: hop the left stairs · FAST: slide (E / right click) down the orange chute, then JUMP · JUMP · DASH' });
+  sectionMeta.push({ name: 'LAUNCH', hint: 'SAFE: hop the left stairs · FAST: slide (E / right click) down the orange chute, then JUMP · JUMP · DASH off the lip' });
   const startLen = 38;
   hub('A_start', 0, f1, 0, START_TOP, startLen);
   forkSign(f1, startLen, START_TOP);
-  const o1 = orange('A_o1', 0, f1, 'A_start', startLen, START_TOP, { drop: 8, length: 24, gap: 51, dh: -2 });
+  const o1 = orange('A_o1', 0, f1, 'A_start', startLen, START_TOP, { drop: 9.5, length: 28, gap: 55, dh: -2 });
   hub('A_hub1', 1, f1, o1.sLand, o1.yLand);
-  send(o1, 'A_hub1', 'first send: chute speed + jump, jump, dash');
+  send(o1, 'A_hub1', 'first send: chute speed + jump, jump, dash', 'kit');
   blue('A_b1_', 0, f1, 'A_start', startLen, START_TOP, 'A_hub1', o1.sLand, o1.yLand, [{ kind: 'gap', drop: 1.6 }, { kind: 'ramp', grade: 0.22 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }]);
   gate('A_hub1', f1, o1.sLand, o1.yLand, 0, HUB_HALF + 0.6);
 
   // 02 SLOT RUN: boost pad, chute, slot, the long send / slots on the stairs.
-  sectionMeta.push({ name: 'SLOT RUN', hint: 'FAST: hit the BOOST pad, slide the chute and stay low under the slot, then the long send · SAFE: SLIDE under the slot after the ramp' });
+  sectionMeta.push({ name: 'SLOT RUN', hint: 'FAST: BOOST pad, slide the chute, stay low under the slot at the edge and JUMP straight out of the slide · SAFE: SLIDE under the slot after the ramp' });
   const s2 = o1.sLand + HUB_LENGTH, y2 = o1.yLand;
   forkSign(f1, s2, y2);
   addPad('A_pad2', 'boost', 1, f1, ORANGE_U, s2 - 8, s2 - 5, y2);
   const o2 = orange('A_o2', 1, f1, 'A_hub1', s2, y2, { drop: 7, length: 22, gap: 57, dh: -2, lip: 10 });
-  addSlot('A_slot2', 1, f1, ORANGE_U, o2.sB + 1.5, o2.yLip);
+  // The slot sits at the lip's edge: the jump comes straight out of the slide under it.
+  addSlot('A_slot2', 1, f1, ORANGE_U, o2.sLip - 4, o2.yLip);
   hub('A_hub2', 2, f1, o2.sLand, o2.yLand);
-  send(o2, 'A_hub2', 'boosted send: the pad speed is needed');
+  send(o2, 'A_hub2', 'boosted send out of the slot: the pad speed is needed', 'slot-jump');
   const b2 = blue('A_b2_', 1, f1, 'A_hub1', s2, y2, 'A_hub2', o2.sLand, o2.yLand, [{ kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }, { kind: 'ramp', grade: 0.2 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }]);
   // The blue slot sits where a runner is already on its feet: just past the blue ramp (a hop would land on top of it).
   for (const [n, p] of b2.entries()) if (n === 2) addSlot(`A_bslot2_${n}`, 1, f1, BLUE_U, p.s0 + 5, p.top);
   gate('A_hub2', f1, o2.sLand, o2.yLand, 0, HUB_HALF + 0.6);
 
   // 03 THE CLIMB: up onto the tower (launch pad / hop-ups), then down onto the crossing.
-  sectionMeta.push({ name: 'THE CLIMB', hint: 'FAST: run onto the LAUNCH pad, air jump at the top onto the tower · SAFE: hop up the stairs · then the big send to the crossing' });
+  sectionMeta.push({ name: 'THE CLIMB', hint: 'FAST: hit the LAUNCH pad and DASH at the top of the arc to reach the tower · SAFE: hop up the stairs · then the big drop to the crossing' });
   const s3 = o2.sLand + HUB_LENGTH, y3 = o2.yLand, rise = 4.8, climbLen = 4 * BLUE_GAP + 3 * 12, towerNear = s3 + climbLen, towerTop = y3 + rise, towerLen = 24;
   forkSign(f1, s3, y3);
   // The tower is a solid block down to the runway, so a short launch meets its face, not the void.
   addDeck('A_tower', 2, 'main', f1, [-HUB_HALF, HUB_HALF], towerNear, towerNear + towerLen, towerTop, 'A', rise + 0.6);
   addDeck('A_run3', 2, 'risk', f1, ORANGE_U, s3, towerNear, y3);
   links.push({ from: 'A_hub2', to: 'A_run3', move: 'run', line: 'fast', section: 2, axis: f1.axis, dir: f1.dir });
-  addPad('A_pad3', 'launch', 2, f1, ORANGE_U, towerNear - 14, towerNear - 12, y3);
-  links.push({ from: 'A_run3', to: 'A_tower', move: 'pad', line: 'fast', section: 2, axis: f1.axis, dir: f1.dir, via: 'A_pad3', note: 'launch pad up onto the tower' });
+  // Far enough back that the launch alone (or with an air jump) falls short at sprint speed: dash at the top.
+  addPad('A_pad3', 'launch', 2, f1, ORANGE_U, towerNear - 35, towerNear - 33, y3);
+  links.push({ from: 'A_run3', to: 'A_tower', move: 'pad', line: 'fast', section: 2, axis: f1.axis, dir: f1.dir, via: 'A_pad3', note: 'launch pad, dash onto the tower', combo: 'pad-dash' });
   blue('A_c3_', 2, f1, 'A_hub2', s3, y3, 'A_tower', towerNear, towerTop, [{ kind: 'gap', drop: -1.2 }, { kind: 'gap', drop: -1.2 }, { kind: 'gap', drop: -1.2 }, { kind: 'gap', drop: -1.2 }]);
   const s3b = towerNear + towerLen;
   const o3 = orange('A_o3', 2, f1, 'A_tower', s3b, towerTop, { drop: 18, length: 46, gap: 62, dh: -8 });
   const crossTop = o3.yLand, crossNear = o3.sLand;
   addDeck('crossing', 3, 'main', f1, CROSS_U, crossNear, crossNear + CROSS_DEPTH, crossTop, 'shared');
-  send(o3, 'crossing', 'the big send onto the crossing');
+  send(o3, 'crossing', 'the big drop onto the crossing', 'drop');
   blue('A_b3_', 2, f1, 'A_tower', s3b, towerTop, 'crossing', crossNear, crossTop, [{ kind: 'drop', drop: 4 }, { kind: 'drop', drop: 4 }, { kind: 'ramp', grade: 0.25 }, { kind: 'drop', drop: 4 }, { kind: 'drop', drop: 4 }]);
   // Crossing centre in world z (before the final shift that puts it on z = 0).
   const crossCentre = point(f1, (CROSS_U[0] + CROSS_U[1]) / 2, crossNear + CROSS_DEPTH / 2);
@@ -282,27 +300,32 @@ function buildSideA() {
   // 04 THE X: the orange chute is on the rival's half; the send dashes back across.
   sectionMeta.push({ name: 'THE X', hint: 'TURN EAST · FAST: your chute is on the RIVAL\'s half: send and DASH back across, your jumps cross mid-air · SAFE: your side of the crossing' });
   const xLane = X_U, mid = (l: Lane) => (l[0] + l[1]) / 2;
-  const o4 = orange('A_o4', 3, f2, 'crossing', 0, crossTop, { drop: 10, length: 30, gap: 50, dh: -2 }, xLane);
-  hub('A_hub4', 4, f2, o4.sLand, o4.yLand);
+  const o4 = orange('A_o4', 3, f2, 'crossing', 0, crossTop, { drop: 10, length: 30, gap: 55, dh: -2 }, xLane);
+  // Hub 4 runs right up to the mirror-plane barrier: a runner who meets it lands on the hub, not in a gap.
+  const hub4U: Lane = [-HUB_HALF, PLANE - 0.2];
+  addDeck('A_hub4', 4, 'main', f2, hub4U, o4.sLand, o4.sLand + HUB_LENGTH, o4.yLand);
   // Land in line with the needle chute, so the hub is run straight.
-  send(o4, 'A_hub4', 'the X: send and dash back across to your own side', mid(O5_U) - mid(xLane));
+  send(o4, 'A_hub4', 'the X: send and dash back across to your own side', 'drift', mid(O5_U) - mid(xLane));
   blue('A_b4_', 3, f2, 'crossing', 0, crossTop, 'A_hub4', o4.sLand, o4.yLand, [{ kind: 'gap', drop: 1.4 }, { kind: 'ramp', grade: 0.2 }, { kind: 'gap', drop: 1.4 }]);
-  gate('A_hub4', f2, o4.sLand, o4.yLand, f2.latC, HUB_HALF + 0.6);
+  gate('A_hub4', f2, o4.sLand, o4.yLand, f2.latC + mid(hub4U), (hub4U[1] - hub4U[0]) / 2 + 0.6);
   forkSign(f2, 0, crossTop);
 
   // 05 THE NEEDLE: both orange lines land on one funnel and merge into a channel one runner wide.
-  sectionMeta.push({ name: 'THE NEEDLE', hint: 'FAST: both fast lines merge into ONE channel, one runner wide: get there first, bump to win a tie · SAFE: stairs on your side' });
+  sectionMeta.push({ name: 'THE NEEDLE', hint: 'FAST: STEER in the air into ONE channel, one runner wide (first in owns it, bump to win a tie); no lip: JUMP AT THE BOTTOM of its chute · SAFE: stairs on your side' });
   const s5 = o4.sLand + HUB_LENGTH, y5 = o4.yLand;
   forkSign(f2, s5, y5);
-  const o5 = orange('A_o5', 4, f2, 'A_hub4', s5, y5, { drop: 8, length: 24, gap: 50, dh: -2 }, O5_U);
+  const o5 = orange('A_o5', 4, f2, 'A_hub4', s5, y5, { drop: 9.5, length: 28, gap: 55, dh: -2 }, O5_U);
   const funnelLen = 20, funnelU: Lane = [PLANE - 13, PLANE + 13], needleU: Lane = [PLANE - NEEDLE_WIDTH / 2, PLANE + NEEDLE_WIDTH / 2];
   addDeck('funnel', 4, 'risk', f2, funnelU, o5.sLand, o5.sLand + funnelLen, o5.yLand, 'shared');
-  send(o5, 'funnel', 'onto the shared funnel: steer to the needle in the air', PLANE - mid(O5_U));
+  send(o5, 'funnel', 'onto the shared funnel: steer to the needle in the air', 'steer', PLANE - mid(O5_U));
   const sNeedle = o5.sLand + funnelLen, needleTop = o5.yLand;
-  const o5n = orange('needle', 4, f2, 'funnel', sNeedle, needleTop, { drop: 7, length: 22, gap: 50, dh: -2, lip: 8 }, needleU, 'shared');
+  // No lip to speak of: the jump comes right at the bottom of the needle's chute.
+  const NEEDLE_CHUTE = { drop: 9.5, length: 28, lip: 1.5 };
+  const o5n = orange('needle', 4, f2, 'funnel', sNeedle, needleTop, { ...NEEDLE_CHUTE, gap: 55, dh: -2 }, needleU, 'shared');
   // Channel walls along the chute (stepped with its slope) and the lip; the gate wall closes the funnel's far edge except the needle.
-  for (let s = 0; s < 28; s += 4) {
-    const sTop = s <= 20 ? needleTop - 6 * (s / 20) : needleTop - 6, sBot = s + 4 <= 20 ? needleTop - 6 * ((s + 4) / 20) : needleTop - 6;
+  const chuteAt = (s: number) => needleTop - NEEDLE_CHUTE.drop * Math.min(1, s / NEEDLE_CHUTE.length);
+  for (let s = 0; s < NEEDLE_CHUTE.length + NEEDLE_CHUTE.lip; s += 4) {
+    const sTop = chuteAt(s), sBot = chuteAt(s + 4);
     for (const [n, u] of ([[0, [needleU[0] - 0.4, needleU[0]]], [1, [needleU[1], needleU[1] + 0.4]]] as [number, Lane][]))
       addWall(`needle_wall_${n}_${s}`, 4, 'channel', f2, u, sNeedle + s, sNeedle + s + 4, sBot - 0.6, sTop + CHANNEL_WALL_HEIGHT, 'shared');
   }
@@ -310,25 +333,26 @@ function buildSideA() {
   addWall('needle_gate_1', 4, 'gate', f2, [needleU[1] + 0.4, funnelU[1] + 1], sNeedle - 0.4, sNeedle, needleTop - 0.6, needleTop + GATE_WALL_HEIGHT, 'shared');
   const hub5U: Lane = [-HUB_HALF, 2 * PLANE + HUB_HALF];
   addDeck('hub5', 5, 'main', f2, hub5U, o5n.sLand, o5n.sLand + HUB_LENGTH, o5n.yLand, 'shared');
-  send(o5n, 'hub5', 'out of the needle');
+  send(o5n, 'hub5', 'out of the needle: jump at the bottom of the chute', 'bottom-jump');
   blue('A_b5_', 4, f2, 'A_hub4', s5, y5, 'hub5', o5n.sLand, o5n.yLand, [
     { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }, { kind: 'ramp', grade: 0.22 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 },
   ]);
   gate('hub5', f2, o5n.sLand, o5n.yLand, f2.latC + (-HUB_HALF + PLANE + 1) / 2, (PLANE + 1 + HUB_HALF) / 2 + 0.6);
 
   // 06 FINAL SEND into the arena.
-  sectionMeta.push({ name: 'FINAL SEND', hint: 'SAFE: step down into the arena · FAST: one last chute and send' });
+  sectionMeta.push({ name: 'FINAL SEND', hint: 'SAFE: step down into the arena · FAST: off the lip, DASH LATE in the fall onto the narrow BEAM, run it into the arena' });
   const s6 = o5n.sLand + HUB_LENGTH, y6 = o5n.yLand;
   forkSign(f2, s6, y6);
-  const o6 = orange('A_o6', 5, f2, 'hub5', s6, y6, { drop: 8, length: 24, gap: 54, dh: -4 }, O6_U);
-  const arenaNear = o6.sLand, arenaTop = o6.yLand;
-  // The arena is shared: it spans both lanes (z ±30 around the mirror plane). Catch walls on three sides.
+  const o6 = orange('A_o6', 5, f2, 'hub5', s6, y6, { drop: 12, length: 34, gap: 64, dh: -8 }, O6_U);
+  // The beam: narrow, low, in line with the chute; a late dash cancels the fall onto it.
+  const beamU: Lane = [mid(O6_U) - BEAM_WIDTH / 2, mid(O6_U) + BEAM_WIDTH / 2];
+  addDeck('A_beam6', 5, 'risk', f2, beamU, o6.sLand, o6.sLand + BEAM_LENGTH, o6.yLand);
+  send(o6, 'A_beam6', 'final send: dash late onto the beam', 'beam-dash');
+  const arenaNear = o6.sLand + BEAM_LENGTH, arenaTop = o6.yLand;
+  links.push({ from: 'A_beam6', to: 'arena', move: 'run', line: 'fast', section: 5, axis: f2.axis, dir: f2.dir });
+  // The arena's landing zone is shared: it spans both lanes (z ±30 around the mirror plane), open edges (the fight).
   const arenaU: Lane = [-ARENA_HALF + PLANE, ARENA_HALF + PLANE];
   addDeck('arena', 6, 'arena', f2, arenaU, arenaNear, arenaNear + ARENA_DEPTH, arenaTop, 'shared');
-  addWall('arena_far', 6, 'arena', f2, [arenaU[0] - 0.6, arenaU[1] + 0.6], arenaNear + ARENA_DEPTH, arenaNear + ARENA_DEPTH + 0.6, arenaTop - 0.6, arenaTop + ARENA_WALL_HEIGHT, 'shared');
-  addWall('arena_side_0', 6, 'arena', f2, [arenaU[0] - 0.6, arenaU[0]], arenaNear, arenaNear + ARENA_DEPTH, arenaTop - 0.6, arenaTop + ARENA_WALL_HEIGHT, 'shared');
-  addWall('arena_side_1', 6, 'arena', f2, [arenaU[1], arenaU[1] + 0.6], arenaNear, arenaNear + ARENA_DEPTH, arenaTop - 0.6, arenaTop + ARENA_WALL_HEIGHT, 'shared');
-  send(o6, 'arena', 'final send');
   blue('A_b6_', 5, f2, 'hub5', s6, y6, 'arena', arenaNear, arenaTop, [{ kind: 'drop', drop: 3.5 }, { kind: 'ramp', grade: 0.22 }, { kind: 'gap', drop: 1.6 }, { kind: 'gap', drop: 1.6 }]);
   // ---- Barriers: each runner keeps to its own half; contact only on the crossing, the X,
   // the needle (funnel, channel, hub 5) and the arena. ----
@@ -367,7 +391,7 @@ function buildSideA() {
   return {
     decks, ramps, links, gates, finish, signs, sections, route, slots, walls, pads,
     start: { ...startPoint, top: START_TOP, yaw: yawOf('z', -1) }, shiftZ: -crossCentre.z, crossCentre,
-    arena: { x: f2.origin + arenaNear + ARENA_DEPTH / 2, top: arenaTop },
+    arena: { x: f2.origin + arenaNear + ARENA_DEPTH / 2, top: arenaTop, near: f2.origin + arenaNear },
     needle: { x: needleAt.x, z: needleAt.z, top: needleTop },
   };
 }
@@ -423,12 +447,12 @@ function buildLayout(): RaceLayout {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const d of decks) { minX = Math.min(minX, d.x0, d.x1); maxX = Math.max(maxX, d.x0, d.x1); minZ = Math.min(minZ, d.z0, d.z1); maxZ = Math.max(maxZ, d.z0, d.z1); }
   return {
-    id: 'race-v3-barriers',
+    id: 'race-v4-combos',
     decks, ramps, slots, walls, pads, halves: { A, B },
-    arena: { x: a.arena.x, z: 0, top: a.arena.top, deck: 'arena' },
+    arena: { x: a.arena.x, z: 0, top: a.arena.top, deck: 'arena', near: a.arena.near },
     crossing: { x: a.crossCentre.x, z: 0, deck: 'crossing' },
     needle: a.needle,
-    bounds: { minX: minX - 25, maxX: maxX + 25, minZ: minZ - 25, maxZ: maxZ + 25 },
+    bounds: { minX: minX - 25, maxX: Math.max(maxX, a.arena.near + ARENA_REACH) + 25, minZ: minZ - 25, maxZ: maxZ + 25 },
   };
 }
 function mirrorGate(g: RaceGate): RaceGate {
@@ -521,8 +545,11 @@ const RIVAL = {
 const GUIDE = {
   trail: new THREE.MeshBasicMaterial({ color: 0x1d7e98 }),
   trailHot: new THREE.MeshBasicMaterial({ color: 0x7fe9ff }),
+  trailRisk: new THREE.MeshBasicMaterial({ color: 0x8a3c14 }),
+  trailRiskHot: new THREE.MeshBasicMaterial({ color: 0xffa25c }),
   arrow: new THREE.MeshBasicMaterial({ color: 0x3fd0f2, side: THREE.DoubleSide }),
   arrowRisk: new THREE.MeshBasicMaterial({ color: 0xe17430, side: THREE.DoubleSide }),
+  arrowRim: new THREE.MeshBasicMaterial({ color: 0x0a2b36, side: THREE.DoubleSide }),
 };
 /** Floor chevron, lying flat and pointing along -z (rotate about y to aim it). */
 const CHEVRON_GEO = (() => {
@@ -707,8 +734,14 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
 
   // --- Signs: the player's side only (the rival's would only add noise), hung on a cross-beam ---
   for (const s of layout.halves.A.signs) {
-    const board = makeSign(s.kind);
-    if (board) { board.position.set(s.x, s.y, s.z); board.rotation.y = s.yaw; root.add(board); }
+    if (s.text) {
+      // The combo this orange send asks for, written on its board.
+      const t = makeLabel(s.text, '#E17430');
+      if (t) { t.position.set(s.x, s.y, s.z); t.scale.set(4.6, 1.15, 1); root.add(t); disposables.push(t.material.map!, t.material); }
+    } else {
+      const board = makeSign(s.kind);
+      if (board) { board.position.set(s.x, s.y, s.z); board.rotation.y = s.yaw; root.add(board); }
+    }
     const along = s.yaw === 0 || Math.abs(Math.abs(s.yaw) - Math.PI) < 1e-6;
     boxes.add(MAT.structure, s.x, s.y + 0.42, s.z, along ? 4.3 : 0.12, 0.12, along ? 0.12 : 4.3);
     for (const side of [-1, 1]) cyls.add(MAT.steel, s.x + (along ? side * 1.9 : 0), s.y + 3, s.z + (along ? 0 : side * 1.9), 0.05, 5, 0.05);
@@ -718,7 +751,7 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
   const cross = layout.decks.find(d => d.id === 'crossing')!;
   {
     const label = makeLabel('THE CROSSING', '#3fd0f2');
-    if (label) { label.position.set(layout.crossing.x, cross.top + 9, 0); label.scale.set(9, 2.25, 1); root.add(label); disposables.push(label.material.map!, label.material); }
+    if (label) { label.position.set(layout.crossing.x, cross.top + 4.5, 0); label.scale.set(7, 1.75, 1); root.add(label); disposables.push(label.material.map!, label.material); }
   }
 
   // --- Route guide for the player (side A) ---
@@ -738,21 +771,43 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
     const b1 = deckOf('A_b1_1'), b4 = deckOf('A_b4_1');
     const laneX = (b1.x0 + b1.x1) / 2, laneZ = (b4.z0 + b4.z1) / 2;
     const corner = { x: laneX, z: laneZ };
-    const path = [{ x: laneX, z: A.start.z }, corner, { x: A.finish.along + 4, z: laneZ }];
-    // Attention points: the turn, and every fork (where the orange line splits off).
+    const bluePath = [{ x: laneX, z: A.start.z }, corner, { x: A.finish.along + 4, z: laneZ }];
+    // The fast line: down the orange lane of leg 1, across the crossing to your X chute, the X
+    // (in the air), hub 4 in line with the needle chute, the funnel into the needle, hub 5 across
+    // to the final chute, the beam into the arena. Air segments draw nothing (no surface).
+    const rampLat = (id: string) => { const r = layout.ramps.find(q => q.id === id)!; return (r.lat0 + r.lat1) / 2; };
+    const rampStart = (id: string) => { const r = layout.ramps.find(q => q.id === id)!; return r.sA; };
+    const lipEnd = (id: string) => Math.max(deckOf(id).x0, deckOf(id).x1);
+    const oX = rampLat('A_o1_chute'), xZ = rampLat('A_o4_chute'), o5Lane = rampLat('A_o5_chute'), o6Lane = rampLat('A_o6_chute');
+    const hub4 = deckOf('A_hub4'), funnel = deckOf('funnel'), hub5d = deckOf('hub5');
+    const fastPath = [
+      { x: oX, z: A.start.z }, { x: oX, z: xZ }, { x: lipEnd('A_o4_lip'), z: xZ },
+      { x: Math.min(hub4.x0, hub4.x1), z: o5Lane }, { x: lipEnd('A_o5_lip'), z: o5Lane },
+      { x: Math.min(funnel.x0, funnel.x1), z: layout.needle.z }, { x: Math.min(hub5d.x0, hub5d.x1) + 6, z: layout.needle.z },
+      { x: rampStart('A_o6_chute'), z: o6Lane }, { x: A.finish.along + 4, z: o6Lane },
+    ];
+    // Attention points: every turn of a line (brighter for a stretch before it), every fork, and
+    // (fast line) every takeoff edge.
     const forks = A.signs.filter(sg => sg.kind === 'safe-left' || sg.kind === 'safe-right').map(sg => ({ x: sg.x, z: sg.z, reach: 10 }));
-    const hotspots = [{ ...corner, reach: 26 }, ...forks];
+    const turnsOf = (path: { x: number; z: number }[], reach: number) => path.slice(1, -1).map(p => ({ ...p, reach }));
+    const takeoffs = layout.decks.filter(d => d.side !== 'B' && d.id.endsWith('_lip')).map(d => ({ x: Math.max(d.x0, d.x1), z: (d.z0 + d.z1) / 2, reach: 0 }));
+    for (const id of ['A_o1_lip', 'A_o2_lip', 'A_o3_lip']) { const d = deckOf(id); takeoffs.push({ x: (d.x0 + d.x1) / 2, z: Math.min(d.z0, d.z1), reach: 0 }); }
+    for (const t of takeoffs) t.reach = 12;
     const dashes = new Batch(GEO.box), chevrons = new Batch(CHEVRON_GEO), arrows = new Batch(ARROW_GEO);
-    for (let i = 0; i + 1 < path.length; i++) {
-      const p = path[i], q = path[i + 1], dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, yaw = Math.atan2(dx, dz);
-      for (let t = 1; t < len; t += 2.2) {
-        const x = p.x + ux * t, z = p.z + uz * t, top = surfaceAt(x, z);
-        if (top === -Infinity) continue;
-        // Hot when a turn or fork is just ahead (within its reach, in front of this dash).
-        const hot = hotspots.some(h => { const ax = h.x - x, az = h.z - z, ahead = ax * ux + az * uz; return ahead > -1 && ahead < h.reach && Math.abs(ax * uz - az * ux) < 4; });
-        dashes.add(hot ? GUIDE.trailHot : GUIDE.trail, x, top + 0.03, z, hot ? 0.42 : 0.28, 0.03, 1.2, 0, yaw, 0);
+    const trail = (path: { x: number; z: number }[], hotspots: { x: number; z: number; reach: number }[], dim: THREE.Material, hotMat: THREE.Material, side: number) => {
+      for (let i = 0; i + 1 < path.length; i++) {
+        const p = path[i], q = path[i + 1], dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, yaw = Math.atan2(dx, dz);
+        for (let t = 1; t < len; t += 2.2) {
+          const x = p.x + ux * t + uz * side, z = p.z + uz * t - ux * side, top = surfaceAt(x, z);
+          if (top === -Infinity) continue;
+          // Hot when a turn, fork or takeoff is just ahead (within its reach, in front of this dash).
+          const hot = hotspots.some(h => { const ax = h.x - x, az = h.z - z, ahead = ax * ux + az * uz; return ahead > -1 && ahead < h.reach && Math.abs(ax * uz - az * ux) < 4; });
+          dashes.add(hot ? hotMat : dim, x, top + 0.03, z, hot ? 0.42 : 0.28, 0.03, 1.2, 0, yaw, 0);
+        }
       }
-    }
+    };
+    trail(bluePath, [{ ...corner, reach: 26 }, ...forks], GUIDE.trail, GUIDE.trailHot, 0);
+    trail(fastPath, [...turnsOf(fastPath, 18), ...takeoffs], GUIDE.trailRisk, GUIDE.trailRiskHot, 0);
     const chevronAt = (mat: THREE.Material, x: number, z: number, dx: number, dz: number, size = 1.6, count = 3) => {
       const len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, yaw = Math.atan2(-ux, -uz);
       for (let k = 0; k < count; k++) {
@@ -777,7 +832,15 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
       arrows.add(mat, x, y, z, size, size, 1, 0, yaw, turn > 0 ? 0 : Math.PI);
       boxes.add(MAT.structure, x, y - size * 0.4 - 3, z, 0.25, 6, 0.25);
     };
-    bigArrow(GUIDE.arrow, layout.crossing.x, crossing.top + 8, -6, 0, -1, 1, 5);
+    // One giant arrow at the far end of the crossing, facing a runner who lands on it: TURN EAST.
+    {
+      const farZ = Math.min(crossing.z0, crossing.z1) + 3, size = 16, y = crossing.top + 12;
+      arrows.add(GUIDE.arrow, layout.crossing.x, y, farZ, size, size, 1, 0, 0, 0);
+      arrows.add(GUIDE.arrowRim, layout.crossing.x, y, farZ - 0.05, size * 1.12, size * 1.18, 1, 0, 0, 0);
+      for (const ox of [-size * 0.7, size * 0.7]) boxes.add(MAT.structure, layout.crossing.x + ox, crossing.top + 3, farZ - 0.1, 0.35, 6, 0.35);
+      const turn = makeLabel('TURN →', '#3fd0f2');
+      if (turn) { turn.position.set(layout.crossing.x, y + size * 0.62 + 2.6, farZ); turn.scale.set(14, 3.5, 1); root.add(turn); disposables.push(turn.material.map!, turn.material); }
+    }
     // THE X: over the far end of your lip, pointing back across to your side.
     const xLip = deckOf('A_o4_lip'), lipEndX = Math.max(xLip.x0, xLip.x1), lipZ = (xLip.z0 + xLip.z1) / 2;
     bigArrow(GUIDE.arrowRisk, lipEndX + 3, xLip.top + 6, lipZ, 1, 0, -1, 3.4);
@@ -794,21 +857,6 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
     dashes.build(root, meshes);
     chevrons.build(root, meshes);
     arrows.build(root, meshes);
-  }
-
-  // --- Arena placeholder: ring, cover blocks, a label (Phase 2 builds the real arena) ---
-  {
-    const arena = layout.decks.find(d => d.id === 'arena')!, cx = layout.arena.x, top = arena.top;
-    const ring = new THREE.Mesh(GEO.well, RIVAL.arena);
-    ring.rotation.x = Math.PI / 2; ring.position.set(cx + 8, top + 0.3, 0); ring.scale.set(1.2, 1.2, 0.4);
-    root.add(ring);
-    for (const [ox, oz] of [[10, 6], [10, -6], [22, 0], [18, 16], [18, -16]] as const) {
-      boxes.add(MAT.steel, cx + ox, top + 0.9, oz, 2.4, 1.8, 2.4);
-      box3(cx + ox - 1.2, cx + ox + 1.2, top, top + 1.8, oz - 1.2, oz + 1.2);
-    }
-    const label = makeLabel('ARENA · PHASE 2', '#b6a4ff');
-    if (label) { label.position.set(cx + 8, top + 8, 0); label.scale.set(9, 2.25, 1); root.add(label); disposables.push(label.material.map!, label.material); }
-    boxes.add(MAT.structure, cx + 8, top + 5.2, 0, 0.8, 10, 0.8);
   }
 
   // --- Distant towers around the whole course ---

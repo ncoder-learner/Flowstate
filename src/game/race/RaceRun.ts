@@ -385,10 +385,12 @@ function raceResult(run: RaceRun) {
 }
 
 /** Race bar (place, both runners on one track, gap) and the big countdown, written into one reused object. */
-export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string; cue: RaceCue }
+/** goal: the big line under the countdown (what to do), empty once the race is under way. */
+export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string; cue: RaceCue; goal: string }
 export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
   out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue;
   out.count = run.state === 'ready' ? 'CLICK TO START' : run.state === 'countdown' ? String(Math.max(1, Math.ceil(run.countdown))) : run.state === 'racing' && run.time < 0.8 ? 'GO' : '';
+  out.goal = run.state === 'ready' || run.state === 'countdown' || (run.state === 'racing' && run.time < 1.5) ? 'BEAT YOUR RIVAL TO THE ARENA' : '';
   const p = run.player, r = run.rival;
   out.place = p.finished ? (r.finished && r.time < p.time ? '2ND' : '1ST') : r.finished ? '2ND' : p.progress >= r.progress ? '1ST' : '2ND';
   if (run.state !== 'racing' && run.state !== 'done') { out.meta = 'RIVAL · ' + DIFFICULTY_NAME[run.difficulty]; return out; }

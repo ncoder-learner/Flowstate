@@ -15,7 +15,7 @@
  * turning its view at a human rate). It follows the blue or orange line per
  * section and plans each send with the checker's flight models (GauntletLimits /
  * RaceLimits): the middle of the widest air-jump/dash timing window. It slides
- * under slots, hits launch pads (air jump at the top when needed), and dashes
+ * under slots, hits launch pads (dash at the top of the arc), and dashes
  * across on the drift sends. Every race varies like a person would: reaction to
  * GO, line choice (normal), timing noise, perfect-landing rate, the odd fumble.
  *   easy:   blue everywhere, jumps early or late, hesitates at some hops, no perfect landings.
@@ -373,9 +373,10 @@ export class RaceBot {
         const padAt = k.axis === 'z' ? (pad.minZ + pad.maxZ) / 2 : (pad.minX + pad.maxX) / 2;
         const face = Math.abs(this.nearEdge(to, k) - this.along(k.axis)), rise = to.top - pad.top, depth = this.span(to, k.axis)[1] - this.span(to, k.axis)[0];
         const v = Math.max(0, Math.hypot(b.velocity.x, b.velocity.z) - MOMENTUM.padLaunchPush);
-        const plan = padPlan(v, face, rise, depth);
+        // LAUNCH · DASH blocks: dash at the top of the arc (the plan's middle of the widest window).
+        const plan = padPlan(v, face, rise, depth, k.combo === 'pad-dash');
         void padAt;
-        this.air = { t: 0, plan: plan ? { airAt: plan.airAt, dashAt: -1 } : { airAt: 0.45, dashAt: -1 }, airDone: false, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k };
+        this.air = { t: 0, plan: plan ? { airAt: plan.airAt, dashAt: plan.dashAt } : { airAt: 0.45, dashAt: 0.9 }, airDone: false, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k };
       }
     }
   }

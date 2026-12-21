@@ -406,6 +406,7 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .race-hud span{font-size:10px;letter-spacing:.16em;color:#dfe8ee}
 .race-count{position:absolute;top:42%;left:50%;transform:translate(-50%,-50%);font:900 128px/1 'Barlow Condensed',sans-serif;color:#fff;text-shadow:0 0 24px rgba(63,208,242,.6),0 4px 18px #000}
 .race-count.small{font-size:34px;letter-spacing:.2em}
+.race-goal{position:absolute;top:57%;left:50%;transform:translateX(-50%);width:min(92vw,1100px);text-align:center;font:900 52px/1.05 'Barlow Condensed',sans-serif;letter-spacing:.06em;color:#fff;text-shadow:0 0 22px rgba(255,61,110,.55),0 4px 16px #000;pointer-events:none}
 
 /* Race bar cues: bump flash, rival closing, overtakes */
 .race-hud{transition:border-color .15s,box-shadow .15s,background .15s}
