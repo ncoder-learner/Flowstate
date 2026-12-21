@@ -7,10 +7,13 @@
  *   KINETIC PULSE  Q or left click. 0.12 s charge, then a cone burst (5 m, 80°; anything
  *                  within 2.2 m is hit whatever the facing). 1.4 s cooldown. Near an edge one
  *                  clean pulse usually knocks the target off; mid-zone it shoves them toward one.
- *   DASH HIT       C in the air into the rival: a fast, strong shove.
- *   SLIDE-TACKLE   any slide into the rival at sprint speed or more (a wide 2.2 m reach): the
- *                  strongest launch in the game, a real knock-off threat, but a missed tackle
- *                  keeps sliding (high risk, high reward).
+ *   DASH           C, always available in the arena (no energy, on the ground too, 0.35 s
+ *                  cooldown; only the first air dash of a jump lifts). Locked for HIT.dashLock
+ *                  after being hit, shown on the HUD (a dash never fails silently).
+ *   DASH HIT       an air dash into the rival: a fast, strong shove.
+ *   TACKLE         a ground dash into the rival, or any slide into them at 9 m/s or more (a
+ *                  wide 2.8 m reach): the strongest launch in the game, a real knock-off threat,
+ *                  but a miss carries you on (high risk, high reward).
  *
  * Every hit: hit-stop, a heavy thud, desktop screen shake, a short stun (no steering, so
  * the knockback arc plays out) and the arc itself drawn in the air. Hits taken in quick
@@ -36,8 +39,12 @@ export interface ArenaHooks {
   /** A pulse press since the last call (consumes it). */
   pulsePressed?(): boolean;
   isSliding?(): boolean;
-  /** Seconds since the player's air dash started, or -1. */
+  /** Seconds since the player's dash started, or -1. */
   dashAge?(): number;
+  /** The player's last dash started on the ground (a dash tackle). */
+  dashFromGround?(): boolean;
+  /** The player's dash would fire now. */
+  dashReady?(): boolean;
   /** No steering for `seconds` (knockback) and no air dash for `dashLock` seconds. */
   stun?(seconds: number, dashLock?: number): void;
   slowMo?(seconds: number): void;
@@ -52,10 +59,10 @@ export type ArenaHost = GauntletHost & ArenaHooks;
 const EYE = 1.72;
 /** Knockback numbers (m/s of launch speed; the knock-off checks in scripts/arena-check.ts test them). */
 export const PULSE = { cooldown: 1.4, windup: 0.12, range: 5, cone: Math.cos(40 * Math.PI / 180), close: 2.2, height: 2.4, push: 15, lift: 3.5 };
-export const DASH_HIT = { maxAge: 0.35, radius: 1.6, height: 2.4, push: 15, lift: 5.5 };
-/** A slide at or above `speed` (sprint is 12.5; a slide starts above it) is a tackle. */
-export const TACKLE = { speed: 12, radius: 2.2, height: 1.6, push: 20, lift: 6.5 };
-export const HIT = { stun: 0.45, dashLock: 1.5, hitstop: 0.07, contactCooldown: 0.5, heatGain: 1, heatDecay: 0.15, heatScale: 0.25, heatMax: 4 };
+export const DASH_HIT = { maxAge: 0.35, radius: 1.6, height: 2.4, push: 15, lift: 3.5 };
+/** A slide at or above `speed`, or a ground dash, into the rival within `radius` is a tackle. */
+export const TACKLE = { speed: 9, radius: 2.8, height: 1.6, push: 20, lift: 3.5 };
+export const HIT = { stun: 0.45, dashLock: 0.75, hitstop: 0.07, contactCooldown: 0.5, heatGain: 1, heatDecay: 0.15, heatScale: 0.25, heatMax: 4 };
 /** Knockback multiplier at full heat (four hits in quick succession). */
 export const HEAT_MAX_SCALE = 1 + HIT.heatScale * HIT.heatMax;
 const RESPAWN = 2.0, INVULN = 1.2, SELF_DESTRUCT_WINDOW = 4;
@@ -303,9 +310,12 @@ function updatePrompt(fight: ArenaFight, host: ArenaHost): void {
   const grounded = host.isGrounded();
   // Already sliding fast at them: the tackle is the move (ahead of the pulse prompt).
   if (grounded && host.isSliding?.() && speed >= TACKLE.speed && closing > 6 && d < 9 && dy < TACKLE.height) { fight.prompt = 'TACKLE: HOLD THE SLIDE INTO THEM'; fight.promptHot = nearEdge; return; }
-  if (inPulse && ready) { fight.prompt = 'PULSE READY: Q / CLICK'; return; }
+  const dashOk = host.dashReady?.() ?? false;
+  const dashTackle = grounded && dashOk && d > 1.5 && d < 5.5 && facing > 0.92 && dy < TACKLE.height;
+  if (inPulse && ready) { fight.prompt = dashTackle ? 'Q: PULSE · C: DASH TACKLE' : 'PULSE READY: Q / CLICK'; return; }
+  if (dashTackle) { fight.prompt = 'C: DASH TACKLE'; fight.promptHot = nearEdge; return; }
   if (grounded && speed >= TACKLE.speed - 0.5 && closing > 6 && d < 9 && dy < TACKLE.height) { fight.prompt = (host.isSliding?.() ? 'TACKLE: HOLD THE SLIDE INTO THEM' : 'SLIDE INTO THEM: TACKLE (E / RIGHT CLICK)'); fight.promptHot = nearEdge; return; }
-  if (!grounded && d < 9 && d > 2 && facing > 0.8 && dy < DASH_HIT.height) { fight.prompt = 'C: DASH INTO THEM'; return; }
+  if (!grounded && dashOk && d < 9 && d > 2 && facing > 0.8 && dy < DASH_HIT.height) { fight.prompt = 'C: DASH INTO THEM'; return; }
   if (d <= PULSE.range + 1 && !ready) { fight.prompt = 'PULSE RECHARGING ' + f.pulseCd.toFixed(1) + 's'; return; }
   if (d <= PULSE.range + 2 && ready && !inPulse) fight.prompt = 'FACE THEM TO PULSE';
 }
@@ -413,10 +423,12 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
   if (fight.player.contactCd <= 0 && d < TACKLE.radius) {
     const pSlide = host.isSliding?.() ?? false;
     const closing = d > 0.01 ? (pv.x * dx + pv.z * dz) / d : pSpeed;
-    if (playerDash >= 0 && playerDash < DASH_HIT.maxAge && d < DASH_HIT.radius && Math.abs(dy) < DASH_HIT.height && closing > 4) {
+    const pGround = host.dashFromGround?.() ?? false;
+    if (playerDash >= 0 && playerDash < DASH_HIT.maxAge && d < (pGround ? TACKLE.radius : DASH_HIT.radius) && Math.abs(dy) < (pGround ? TACKLE.height : DASH_HIT.height) && closing > 4) {
       fight.player.contactCd = HIT.contactCooldown;
       dir.set(pv.x, 0, pv.z).normalize();
-      applyHit(fight, host, 1, dir, DASH_HIT.push, DASH_HIT.lift, 'DASH HIT');
+      if (pGround) applyHit(fight, host, 1, dir, TACKLE.push, TACKLE.lift, 'DASH TACKLE');
+      else applyHit(fight, host, 1, dir, DASH_HIT.push, DASH_HIT.lift, 'DASH HIT');
       pv.x *= 0.35; pv.z *= 0.35;
       return;
     }
@@ -431,10 +443,12 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
   // Rival on the player.
   if (fight.rival.contactCd <= 0 && d < TACKLE.radius) {
     const closing = d > 0.01 ? -(bv.x * dx + bv.z * dz) / d : bSpeed;
-    if (botDash >= 0 && botDash < DASH_HIT.maxAge && d < DASH_HIT.radius && Math.abs(dy) < DASH_HIT.height && closing > 4) {
+    const bGround = b.dashFromGround;
+    if (botDash >= 0 && botDash < DASH_HIT.maxAge && d < (bGround ? TACKLE.radius : DASH_HIT.radius) && Math.abs(dy) < (bGround ? TACKLE.height : DASH_HIT.height) && closing > 4) {
       fight.rival.contactCd = HIT.contactCooldown;
       dir.set(bv.x, 0, bv.z).normalize();
-      applyHit(fight, host, 0, dir, DASH_HIT.push, DASH_HIT.lift, 'DASH HIT');
+      if (bGround) applyHit(fight, host, 0, dir, TACKLE.push, TACKLE.lift, 'DASH TACKLE');
+      else applyHit(fight, host, 0, dir, DASH_HIT.push, DASH_HIT.lift, 'DASH HIT');
       bv.x *= 0.35; bv.z *= 0.35;
       return;
     }
@@ -464,7 +478,7 @@ function applyHit(fight: ArenaFight, host: ArenaHost, victim: 0 | 1, direction: 
   } else {
     const b = fight.bot.body;
     b.velocity.set(vx, vy, vz); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false;
-    fight.bot.stun = HIT.stun; b.dashCooldown = Math.max(b.dashCooldown, HIT.dashLock);
+    fight.bot.stun = HIT.stun; b.dashLock = Math.max(b.dashLock, HIT.dashLock);
     fight.rivalFlash = 0.35;
     host.shake?.(0.45 + 0.15 * f.heat);
     host.note(kind + ' // RIVAL HIT' + (f.heat > 1.5 ? ' · HEAT ' + Math.round(scale * 100) + '%' : ''));
@@ -609,10 +623,10 @@ export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
 
 export function arenaHud(fight: ArenaFight, out: GauntletHudText): GauntletHudText {
   const f = fight.player, L = fight.course.layout, b = fight.bot.body;
-  out.ability = f.windup >= 0 ? 'PULSE CHARGING' : f.pulseCd > 0 ? 'PULSE ' + f.pulseCd.toFixed(1) + 's · C DASH HIT · E SLIDE-TACKLE' : 'PULSE READY · Q / CLICK · C DASH HIT · E SLIDE-TACKLE';
+  out.ability = (f.windup >= 0 ? 'PULSE CHARGING' : f.pulseCd > 0 ? 'PULSE ' + f.pulseCd.toFixed(1) + 's' : 'PULSE READY · Q / CLICK') + ' · C DASH (GROUND = TACKLE) · E SLIDE-TACKLE';
   if (fight.state === 'sudden' && fight.sense.core) { out.targetX = L.core.x; out.targetZ = L.core.z; out.targetLabel = 'THE CORE · TOUCH IT'; }
   else { out.targetX = b.position.x; out.targetZ = b.position.z; out.targetLabel = fight.rival.alive ? 'RIVAL' : 'RIVAL · RESPAWNING'; }
-  out.hint = 'Q or click: kinetic pulse (5 m cone) · C in the air: dash into them · slide into them at speed: tackle · zones break, stay off the flashing one';
+  out.hint = 'Q / click: pulse · C: dash (into them on the ground = tackle) · slide into them = tackle · stay off flashing zones';
   out.title = (fight.dummy ? 'ARENA PRACTICE // TRAINING DUMMY · ' : 'SHOWDOWN // ARENA · ') + f.score + ' – ' + fight.rival.score;
   out.copy = fight.state === 'intro' ? fight.raceDetail
     : fight.state === 'countdown' ? 'Knock your rival off · most knock-offs in ' + FIGHT_TIME + ' s wins · tie = sudden death'

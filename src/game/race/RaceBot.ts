@@ -23,6 +23,7 @@
  *           noise, about half its landings perfect, fumbles a send now and then.
  *   hard:   orange everywhere, most landings perfect, slides the hubs, rarely fumbles.
  */
+import { ARENA_DASH, arenaDashVelocity } from '../arena/ArenaLayout';
 import * as THREE from 'three';
 import { FEEL } from '../../config';
 import { airSpeedStep, groundSpeedStep, MOMENTUM, normalLandingSpeed, skillGain, slideEntrySpeed, type RampSurface } from '../Momentum';
@@ -65,6 +66,13 @@ export class RacerBody {
   beam: EnergyBeam | null = null;
   /** Air-dashed since leaving the ground (the energy beam holds only then). */
   dashedInAir = false;
+  /**
+   * Arena dash rules (null in the race): no energy cost, on the ground too, this cooldown; only the
+   * first air dash of a jump lifts. `dashLock` (after a hit) blocks it; `dashFromGround` says how
+   * the last dash started (a ground dash into the rival is a tackle).
+   */
+  arenaDash: { cooldown: number } | null = null;
+  dashLock = 0; dashFromGround = false; private airLiftUsed = false;
   constructor(private readonly colliders: THREE.Box3[], private readonly ramps: RampSurface[], private readonly pads: SpeedPad[] = []) {}
 
   place(x: number, eyeY: number, z: number, yaw: number): void {
@@ -82,8 +90,23 @@ export class RacerBody {
     v.x *= k; v.z *= k;
   }
 
+  /** The dash would fire now (arena: not locked, off cooldown; race: airborne, energy, cooldown). */
+  canDash(): boolean {
+    if (this.arenaDash) return this.dashLock <= 0 && this.dashCooldown <= 0;
+    return !this.grounded && this.dashCooldown <= 0 && this.energy >= FEEL.airDashAbilityCost;
+  }
+
   /** The air dash (main.ts airDash): along the view, adds speed with diminishing returns. */
   dash(): boolean {
+    if (this.arenaDash) {
+      if (!this.canDash()) return false;
+      const v = this.velocity;
+      arenaDashVelocity(v, -Math.sin(this.yaw), -Math.cos(this.yaw));
+      if (!this.grounded && !this.airLiftUsed && ARENA_DASH.airLift) { v.y = Math.max(v.y, FEEL.airDashVertical); this.airLiftUsed = true; }
+      this.dashCooldown = this.arenaDash.cooldown; this.dashCarry = FEEL.airDashCarryTime; this.dashFromGround = this.grounded;
+      if (!this.grounded) this.dashedInAir = true;
+      return true;
+    }
     if (this.grounded || this.dashCooldown > 0 || this.energy < FEEL.airDashAbilityCost) return false;
     const v = this.velocity, from = Math.hypot(v.x, v.z), speed = Math.min(MOMENTUM.hardCeiling, from + skillGain(MOMENTUM.dashBoost, from));
     v.x = -Math.sin(this.yaw) * speed; v.z = -Math.cos(this.yaw) * speed; v.y = Math.max(v.y, FEEL.airDashVertical);
@@ -131,7 +154,8 @@ export class RacerBody {
       }
     }
     if (!this.grounded) v.y -= MOMENTUM.gravity * (this.dashCarry > FEEL.airDashCarryTime - FEEL.airDashGlideTime ? FEEL.airDashGlideGravity : 1) * dt;
-    if (this.jumpBuffer > 0 && (this.grounded || this.coyote > 0 || this.airJumps > 0) && jumpRoom(this.colliders, p, this.sliding)) {
+    const hitLocked = !!this.arenaDash && this.dashLock > 0 && !this.grounded && this.coyote <= 0;
+    if (this.jumpBuffer > 0 && !hitLocked && (this.grounded || this.coyote > 0 || this.airJumps > 0) && jumpRoom(this.colliders, p, this.sliding)) {
       const airJump = !(this.grounded || this.coyote > 0);
       v.y = this.sliding ? MOMENTUM.slideJumpVy : airJump ? MOMENTUM.airJumpVy : MOMENTUM.jumpVy;
       if (airJump) this.airJumps--; else this.airJumps = 1;
@@ -139,7 +163,8 @@ export class RacerBody {
       this.grounded = false; this.coyote = 0; this.jumpBuffer = 0;
     }
     // Horizontal movement: the shared collision rules.
-    if (this.grounded) this.dashedInAir = false;
+    if (this.grounded) { this.dashedInAir = false; this.airLiftUsed = false; }
+    if (this.dashLock > 0) this.dashLock = Math.max(0, this.dashLock - dt);
     if (this.beam) holdBeam(this.beam, p, this.grounded, this.dashedInAir);
     this.mover.grounded = this.grounded; this.mover.coyote = this.coyote; this.mover.sliding = this.sliding;
     moveWithCollision(this.colliders, p, v, dt, this.mover, this.moved);

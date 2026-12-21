@@ -42,6 +42,18 @@ export interface ArenaLayout {
 }
 
 /** Fight length (s); then the knock-off leader wins, or a tie goes to sudden death. */
+/**
+ * The arena dash: always available (no energy), on the ground too, `cooldown` s between dashes.
+ * It adds `impulse` m/s along the view (it does not replace the velocity, so a fighter flying out
+ * from a big hit cannot reverse it with one dash), and the speed along the view ends at most `cap`.
+ */
+export const ARENA_DASH = { cooldown: 0.35, impulse: 10, cap: 17, airLift: true };
+
+/** The arena dash on a velocity (shared by the player and the bot body): adds the impulse along (dx, dz). */
+export function arenaDashVelocity(v: { x: number; z: number }, dx: number, dz: number): void {
+  const along = v.x * dx + v.z * dz, next = Math.min(ARENA_DASH.cap, along + ARENA_DASH.impulse), add = Math.max(0, next - along);
+  v.x += dx * add; v.z += dz * add;
+}
 export const FIGHT_TIME = 90;
 /** Seconds of warning before a zone breaks (its edges flash, the HUD counts down). */
 export const BREAK_WARNING = 6;

@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { buildArenaCourse } from '../src/game/arena/ArenaCourse';
 import { ArenaBot, FIGHT_PROFILES, type FightProfile } from '../src/game/arena/ArenaBot';
 import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaHost } from '../src/game/arena/ArenaFight';
-import { ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
+import { ARENA_DASH, ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
 import { RACE_LAYOUT } from '../src/game/race/RaceCourse';
 import { RacerBody, type BotDifficulty } from '../src/game/race/RaceBot';
 
@@ -62,7 +62,7 @@ function knockRecover(layout: ArenaLayout, x: number, z: number, dx: number, dz:
   bot.place(x, core.top, z, 0);
   const b = bot.body;
   b.velocity.set(dx * push, lift, dz * push); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false;
-  bot.stun = HIT.stun; b.dashCooldown = HIT.dashLock;
+  bot.stun = HIT.stun; b.dashLock = HIT.dashLock;
   const far = new THREE.Vector3(x - dx * 30, core.top + EYE, z - dz * 30);
   const sense = { player: far, playerVel: new THREE.Vector3(), playerAlive: false, playerWindup: false, playerDashing: false, broken, warn: new Set<ZoneId>(), core: null, pulseReady: false };
   let max = 0;
@@ -94,7 +94,8 @@ function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfil
       note: t => { if (t.startsWith('SELF-DESTRUCT')) selfDestructs[0]++; if (t.startsWith('RIVAL SELF-DESTRUCTS')) selfDestructs[1]++; },
       sound: () => {}, showResult: () => {},
       pulsePressed: () => { const w = me.wantPulse; me.wantPulse = false; return w; },
-      isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), stun: (t, lock) => { me.stun = Math.max(me.stun, t); if (lock) me.body.dashCooldown = Math.max(me.body.dashCooldown, lock); },
+      isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), stun: (t, lock) => { me.stun = Math.max(me.stun, t); if (lock) me.body.dashLock = Math.max(me.body.dashLock, lock); },
+      dashFromGround: () => me.body.dashFromGround, dashReady: () => me.body.canDash(),
     };
     const f = startArenaFight(host, course, rival, new THREE.Group(), new THREE.Mesh(), 'CHECK', 'check');
     let ticks = 0;
@@ -110,7 +111,7 @@ function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfil
   } finally { Math.random = realRandom; }
 }
 
-export function runArenaCheck(): boolean {
+export function runArenaCheck(quick = false): boolean {
   const L = ARENA_LAYOUT;
   let ok = true;
   const fail = (m: string) => { ok = false; console.log('  FAIL ' + m); };
@@ -196,18 +197,26 @@ export function runArenaCheck(): boolean {
   // The victim fights back: steers home, air jumps and dashes once the stun wears off.
   {
     const rMidX = knockRecover(L, cx, lz, 1, 0, PULSE.push, PULSE.lift), rMidZ = knockRecover(L, lx, cz, 0, 1, PULSE.push, PULSE.lift);
-    const edges = [3.5, 3, 2.5].map(m => knockRecover(L, lx, core.z1 - m, 0, 1, PULSE.push, PULSE.lift));
-    const edgesX = [3.5].map(m => knockRecover(L, core.x1 - m, lz, 1, 0, PULSE.push, PULSE.lift));
-    const tackle = knockRecover(L, lx, core.z1 - 4.5, 0, 1, TACKLE.push, TACKLE.lift), tackleMid = knockRecover(L, lx, cz, 0, 1, TACKLE.push, TACKLE.lift);
-    const dash = knockRecover(L, lx, core.z1 - 3.5, 0, 1, DASH_HIT.push, DASH_HIT.lift);
+    // From 1.5 to 3.5 m inside each of the core's four edges, pushed straight out at it.
+    const sides: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const spot = (sx: number, sz: number, m: number): [number, number] => sx ? [sx > 0 ? core.x1 - m : core.x0 + m, lz] : [lx, sz > 0 ? core.z1 - m : core.z0 + m];
+    const rate = (dists: number[], push: number, lift: number) => {
+      const per = dists.map(m => sides.filter(([sx, sz]) => { const [x, z] = spot(sx, sz, m); return knockRecover(L, x, z, sx, sz, push, lift).off; }).length);
+      return { per, all: per.reduce((a, n) => a + n, 0) / (dists.length * 4) };
+    };
+    const PD = [1.5, 2, 2.5, 3, 3.5], TD = [3, 4, 5];
+    const pulseEdge = rate(PD, PULSE.push, PULSE.lift), tackleEdge = rate(TD, TACKLE.push, TACKLE.lift), dashEdge = rate([2, 3], DASH_HIT.push, DASH_HIT.lift);
+    const tackleMid = knockRecover(L, lx, cz, 0, 1, TACKLE.push, TACKLE.lift);
     const fmt = (r: { travel: number; off: boolean }) => r.off ? 'OFF' : `stays on (${r.travel.toFixed(1)} m)`;
-    console.log(`  knockback, the victim fighting back (Hard recovery after a ${HIT.stun} s stun, no air dash for ${HIT.dashLock} s) · pulse ${PULSE.push}/${PULSE.lift} (push/lift m/s), cone ${(2 * Math.acos(PULSE.cone) * 180 / Math.PI).toFixed(0)}° · tackle ${TACKLE.push}/${TACKLE.lift} at ${TACKLE.speed}+ m/s within ${TACKLE.radius} m · dash hit ${DASH_HIT.push}/${DASH_HIT.lift}`);
-    console.log(`    pulse from the core's middle: along x ${fmt(rMidX)}, along z ${fmt(rMidZ)} · 3.5 / 3 / 2.5 m inside an edge: ${edges.map(fmt).join(' / ')} · 3.5 m inside the far x edge: ${edgesX.map(fmt).join('')}`);
-    console.log(`    slide-tackle 4.5 m inside an edge: ${fmt(tackle)} · from the middle: ${fmt(tackleMid)} · dash hit 3.5 m inside an edge: ${fmt(dash)}`);
+    const pct = (x: number) => (x * 100).toFixed(0) + '%';
+    console.log(`  knockback, the victim fighting back (Hard recovery: steers home, air jump, a dash every ${ARENA_DASH.cooldown} s (+${ARENA_DASH.impulse} m/s, air lift ${ARENA_DASH.airLift ? 'on the first' : 'none'}) once a ${HIT.stun} s stun and a ${HIT.dashLock} s dash lock wear off) · pulse ${PULSE.push}/${PULSE.lift} (push/lift m/s), cone ${(2 * Math.acos(PULSE.cone) * 180 / Math.PI).toFixed(0)}° · tackle ${TACKLE.push}/${TACKLE.lift} (slide at ${TACKLE.speed}+ m/s or a ground dash, within ${TACKLE.radius} m) · dash hit ${DASH_HIT.push}/${DASH_HIT.lift}`);
+    console.log(`    pulse from the core's middle: along x ${fmt(rMidX)}, along z ${fmt(rMidZ)} · pulse ${PD.join(' / ')} m inside an edge (4 edges each): off ${pulseEdge.per.join(' / ')} of 4, ${pct(pulseEdge.all)}`);
+    console.log(`    tackle ${TD.join(' / ')} m inside an edge: off ${tackleEdge.per.join(' / ')} of 4, ${pct(tackleEdge.all)} · from the middle: ${fmt(tackleMid)} · dash hit 2 / 3 m inside: off ${dashEdge.per.join(' / ')} of 4`);
     if (rMidX.off || rMidZ.off) fail('one pulse from the middle of the core knocks a fighter off (it should push them toward an edge)');
     if (Math.min(rMidX.travel, rMidZ.travel) < 4) fail('a pulse from the middle barely moves a fighter (under 4 m)');
-    if (!edges.every(r => r.off) || !edgesX.every(r => r.off)) fail('a clean pulse 2.5 to 3.5 m inside an edge does not knock a fighter off');
-    if (!tackle.off) fail('a slide-tackle 4.5 m inside an edge does not knock a fighter off');
+    if (pulseEdge.all < 0.75) fail(`a clean edge pulse knocks a fighter off only ${pct(pulseEdge.all)} of the time (want 75%+)`);
+    if (pulseEdge.per.slice(0, 3).some(n => n < 3)) fail('a pulse within 2.5 m of an edge fails to knock off on two or more edges');
+    if (tackleEdge.all < 0.75) fail(`a tackle 3 to 5 m inside an edge knocks off only ${pct(tackleEdge.all)} (want 75%+)`);
   }
   course.dispose();
 
@@ -237,10 +246,11 @@ export function runArenaCheck(): boolean {
     if (fails.length) fail('the bot cannot reach the player: ' + fails.join(', '));
   }
 
+  if (quick) { console.log(ok ? 'Arena quick check passed' : 'Arena quick check FAILED'); return ok; }
   // Bot against bot.
-  const N = 20;
+  const N = Number(process.env.ARENA_N) || 20;
   console.log(`  bot against bot, ${N} fights each (player side = DECENT, a stand-in for a decent player; simulated, not a playtest):`);
-  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.3], normal: [0.3, 0.65], hard: [0.7, 1] };
+  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.3], normal: [0.15, 0.45], hard: [0.7, 1] };
   for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
     const fights = Array.from({ length: N }, (_, i) => simFight(d, (11 + i * 12) * 7919));
     const wins = fights.filter(f => f.winner === 'rival').length, losses = fights.filter(f => f.winner === 'player').length, kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);

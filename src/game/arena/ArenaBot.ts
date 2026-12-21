@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { FEEL } from '../../config';
 import type { RampSurface } from '../Momentum';
 import { RacerBody, type BotDifficulty, type RacerInput } from '../race/RaceBot';
-import { groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
+import { ARENA_DASH, groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
 
 const DT = 1 / 120, EYE = 1.7;
 
@@ -45,7 +45,7 @@ export interface FightProfile {
 }
 export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
   easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35 },
-  normal: { reaction: 0.36, aim: 0.28, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.2 },
+  normal: { reaction: 0.38, aim: 0.3, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.22 },
   hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0 },
 };
 
@@ -80,6 +80,7 @@ export class ArenaBot {
   private dodgeSide = 1;
   private dodgedWindup = false;
   private recoverDashUsed = false;
+  private recoverWithDash = false;
   private rng: number;
   private readonly goal = new THREE.Vector3();
   private readonly waypoint = { x: 0, z: 0 };
@@ -88,6 +89,7 @@ export class ArenaBot {
 
   constructor(private readonly layout: ArenaLayout, readonly difficulty: BotDifficulty, colliders: THREE.Box3[], ramps: RampSurface[], seed = 1, profile?: FightProfile) {
     this.body = new RacerBody(colliders, ramps, []);
+    this.body.arenaDash = { cooldown: ARENA_DASH.cooldown };
     this.profile = profile ?? FIGHT_PROFILES[difficulty];
     this.rng = seed * 4241 + 7;
   }
@@ -225,9 +227,10 @@ export class ArenaBot {
         input.forward = true;
         const dist = Math.hypot(tx - p.x, tz - p.z);
         if (!over && b.velocity.y < -1 && feet < target.top + 2 && b.airJumps > 0) input.jumpPress = true;
-        if (!over && !this.recoverDashUsed && dist > 2.5 && b.dashCooldown <= 0 && b.energy >= FEEL.airDashAbilityCost && feet > target.top - 3.5 && Math.abs(this.yawErr(tx, tz)) < 0.3) {
-          this.recoverDashUsed = true;
-          if (this.rand() < P.recoverDash) b.dash();
+        // Whether this fall uses the dash is decided once; then it dashes home whenever it can.
+        if (!over && dist > 2.5 && b.canDash() && feet > target.top - 3.5 && Math.abs(this.yawErr(tx, tz)) < 0.3) {
+          if (!this.recoverDashUsed) { this.recoverDashUsed = true; this.recoverWithDash = this.rand() < P.recoverDash; }
+          if (this.recoverWithDash) b.dash();
         }
       }
       return;
@@ -247,8 +250,10 @@ export class ArenaBot {
         // Only commit where a miss still lands on the arena: ground 4 m beyond the player.
         const ux = dist > 0.1 ? toPx / dist : 0, uz = dist > 0.1 ? toPz / dist : 0;
         const safeBeyond = this.ground(sense.player.x + ux * 8, sense.player.z + uz * 8, sense, -0.6) && this.ground(sense.player.x + ux * 4, sense.player.z + uz * 4, sense, -0.6) && this.ground(sense.player.x + ux * 1.5, sense.player.z + uz * 1.5, sense, -0.6);
-        if (safeBeyond && dist > 6 && dist < 11 && facing < 0.25 && Math.abs(dy) < 1.5 && b.dashCooldown <= 0 && b.energy >= FEEL.airDashAbilityCost && this.rand() < P.dashAttack) { this.mode = 'dashAttack'; this.modeTime = 0; input.jumpPress = true; }
-        else if (safeBeyond && dist > 2.5 && dist < 6.5 && speed > 10.5 && facing < 0.3 && Math.abs(dy) < 1 && this.rand() < P.tackle) { this.mode = 'tackle'; this.modeTime = 0; }
+        if (safeBeyond && dist > 6 && dist < 11 && facing < 0.25 && Math.abs(dy) < 1.5 && b.canDash() && this.rand() < P.dashAttack) { this.mode = 'dashAttack'; this.modeTime = 0; input.jumpPress = true; }
+        // Ground dash into them: a tackle (the strongest launch), only facing them squarely.
+        else if (safeBeyond && dist > 2.4 && dist < 5.5 && facing < 0.15 && Math.abs(dy) < 1 && b.canDash() && this.rand() < P.tackle) b.dash();
+        else if (safeBeyond && dist > 2.5 && dist < 6.5 && speed > 10 && facing < 0.3 && Math.abs(dy) < 1 && this.rand() < P.tackle) { this.mode = 'tackle'; this.modeTime = 0; }
       }
       if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
         this.pulseDelay = P.reaction * 0.5;
@@ -310,7 +315,7 @@ export class ArenaBot {
     if (this.mode === 'dashAttack') {
       this.turnToward(sense.player.x, sense.player.z, 1, true);
       input.forward = true;
-      if (!b.grounded && this.modeTime > 0.04 && b.dashCooldown <= 0) { b.dash(); this.mode = 'chase'; }
+      if (!b.grounded && this.modeTime > 0.04 && b.canDash()) { b.dash(); this.mode = 'chase'; }
       if (this.modeTime > 0.6) this.mode = 'chase';
       return;
     }
