@@ -435,3 +435,4 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .arena-dash[data-state=locked] span{color:#ffb98c}
 .arena-dash.flash{animation:dashflash .3s steps(2) infinite}
 @keyframes dashflash{50%{background:rgba(225,116,48,.45)}}
+.arena-pulse{left:auto;right:calc(50% + 232px);background:linear-gradient(90deg,rgba(63,208,242,.28) var(--fill,100%),rgba(6,14,24,.7) var(--fill,100%))}

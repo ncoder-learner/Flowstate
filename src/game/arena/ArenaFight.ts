@@ -5,7 +5,7 @@
  * After the race, both runners fight in the arena: knockback only, no damage.
  *
  *   KINETIC PULSE  Q or left click. 0.12 s charge, then a cone burst (5 m, 80°; anything
- *                  within 2.2 m is hit whatever the facing). 1.4 s cooldown. Near an edge one
+ *                  within 2.2 m is hit whatever the facing). 2.2 s cooldown, on the HUD. Near an edge one
  *                  clean pulse usually knocks the target off; mid-zone it shoves them toward one.
  *   DASH           C, always available in the arena (no energy, on the ground too, 0.35 s
  *                  cooldown; only the first air dash of a jump lifts). Locked for HIT.dashLock
@@ -58,7 +58,7 @@ export type ArenaHost = GauntletHost & ArenaHooks;
 
 const EYE = 1.72;
 /** Knockback numbers (m/s of launch speed; the knock-off checks in scripts/arena-check.ts test them). */
-export const PULSE = { cooldown: 1.4, windup: 0.12, range: 5, cone: Math.cos(40 * Math.PI / 180), close: 2.2, height: 2.4, push: 15, lift: 3.5 };
+export const PULSE = { cooldown: 2.2, windup: 0.12, range: 5, cone: Math.cos(40 * Math.PI / 180), close: 2.2, height: 2.4, push: 15, lift: 3.5 };
 export const DASH_HIT = { maxAge: 0.35, radius: 1.6, height: 2.4, push: 15, lift: 3.5 };
 /** A slide at or above `speed`, or a ground dash, into the rival within `radius` is a tackle. */
 export const TACKLE = { speed: 9, radius: 2.8, height: 1.6, push: 20, lift: 3.5 };

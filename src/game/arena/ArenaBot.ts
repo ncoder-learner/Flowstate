@@ -42,6 +42,10 @@ export interface FightProfile {
   idle: number;
   /** Chance a pulse is thrown early, from too far out (a wasted pulse). */
   sloppy: number;
+  /** Chance per decision to open with the dash + pulse combo (dash into range, pulse on arrival). Only the checker's simulated player uses it. */
+  combo?: number;
+  /** The checker's control: the same dashes with no pulses at all. */
+  noPulse?: boolean;
 }
 export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
   easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35 },
@@ -76,6 +80,7 @@ export class ArenaBot {
   private mode: Mode = 'chase';
   private modeTime = 0;
   private pulseDelay = -1;
+  private comboTime = 0;
   private aimErr = 0;
   private dodgeSide = 1;
   private dodgedWindup = false;
@@ -250,7 +255,8 @@ export class ArenaBot {
         // Only commit where a miss still lands on the arena: ground 4 m beyond the player.
         const ux = dist > 0.1 ? toPx / dist : 0, uz = dist > 0.1 ? toPz / dist : 0;
         const safeBeyond = this.ground(sense.player.x + ux * 8, sense.player.z + uz * 8, sense, -0.6) && this.ground(sense.player.x + ux * 4, sense.player.z + uz * 4, sense, -0.6) && this.ground(sense.player.x + ux * 1.5, sense.player.z + uz * 1.5, sense, -0.6);
-        if (safeBeyond && dist > 6 && dist < 11 && facing < 0.25 && Math.abs(dy) < 1.5 && b.canDash() && this.rand() < P.dashAttack) { this.mode = 'dashAttack'; this.modeTime = 0; input.jumpPress = true; }
+        if (P.combo && (sense.pulseReady || P.noPulse) && dist > 3 && dist < 11 && facing < 0.2 && Math.abs(dy) < 1.5 && b.canDash() && this.rand() < P.combo) { b.dash(); this.comboTime = 0.6; }
+        else if (safeBeyond && dist > 6 && dist < 11 && facing < 0.25 && Math.abs(dy) < 1.5 && b.canDash() && this.rand() < P.dashAttack) { this.mode = 'dashAttack'; this.modeTime = 0; input.jumpPress = true; }
         // Ground dash into them: a tackle (the strongest launch), only facing them squarely.
         else if (safeBeyond && dist > 2.4 && dist < 5.5 && facing < 0.15 && Math.abs(dy) < 1 && b.canDash() && this.rand() < P.tackle) b.dash();
         else if (safeBeyond && dist > 2.5 && dist < 6.5 && speed > 10 && facing < 0.3 && Math.abs(dy) < 1 && this.rand() < P.tackle) { this.mode = 'tackle'; this.modeTime = 0; }
@@ -261,7 +267,12 @@ export class ArenaBot {
       else if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist > P.pulseRange + 0.5 && dist < P.pulseRange + 3.5 && this.rand() < P.sloppy * 0.5)
         this.pulseDelay = 0.05;
     }
+    if (this.comboTime > 0) {
+      this.comboTime -= DT;
+      if (sense.pulseReady && sense.playerAlive && dist < 4 && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.6) { this.wantPulse = true; this.comboTime = 0; this.pulseDelay = -1; }
+    }
     if (this.pulseDelay >= 0) { this.pulseDelay -= DT; if (this.pulseDelay < 0) this.wantPulse = true; }
+    if (P.noPulse) this.wantPulse = false;
     // Dodge a charging pulse or an incoming dash.
     if (!sense.playerWindup && !sense.playerDashing) this.dodgedWindup = false;
     if ((sense.playerWindup && dist < 5.5 || sense.playerDashing && dist < 8) && !this.dodgedWindup && b.grounded && this.mode !== 'dodge') {

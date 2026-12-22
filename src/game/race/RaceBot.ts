@@ -19,9 +19,10 @@
  * across on the drift sends. Every race varies like a person would: reaction to
  * GO, line choice (normal), timing noise, perfect-landing rate, the odd fumble.
  *   easy:   blue everywhere, jumps early or late, hesitates at some hops, no perfect landings.
- *   normal: orange or blue per section, decided per race (orange more often early), timing
- *           noise, about half its landings perfect, fumbles a send now and then.
- *   hard:   orange everywhere, most landings perfect, slides the hubs, rarely fumbles.
+ *   normal: orange, with at most one blue section per race, timing noise, fewer than half its
+ *           landings perfect, a dash hop now and then, fumbles a send now and then.
+ *   hard:   orange everywhere, most landings perfect, slides the hubs, dash-hops into the chutes
+ *           (and round the crossing's corner), rarely fumbles.
  */
 import { ARENA_DASH, arenaDashVelocity } from '../arena/ArenaLayout';
 import * as THREE from 'three';
@@ -35,7 +36,8 @@ import { BAR_PAST, flightBarriers } from './RaceCourse';
 
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 /** 'beginner' is the checker's yardstick, not a menu option: the blue line run cleanly at a human pace. */
-export type BotProfileName = BotDifficulty | 'beginner';
+/** 'expert' is the checker's other yardstick: Hard's brain with no reaction lag, no noise, every landing perfect, every hop taken. */
+export type BotProfileName = BotDifficulty | 'beginner' | 'expert';
 export const BOT_DIFFICULTIES: BotDifficulty[] = ['easy', 'normal', 'hard'];
 
 const DT = 1 / 120;
@@ -240,12 +242,17 @@ interface Profile {
   slideHubs: boolean;
   /** View turn rate (rad/s). */
   turnRate: number;
+  /** Chance to dash-hop a long flat run-up (jump, air dash, perfect landing), decided per run-up. */
+  hop: number;
+  /** Most blue sections in one race when the line is a choice (two or three made very slow runs). */
+  maxBlue?: number;
 }
-const PROFILES: Record<BotProfileName, Profile> = {
-  beginner: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.3, 0.7], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0, reaction: [0.3, 0.3], slideHubs: false, turnRate: 6 },
-  easy: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.5, 1.4], hesitate: 0.9, hesitateTime: [0.3, 0.38], timingNoise: 0, reaction: [0.9, 1.2], slideHubs: false, turnRate: 4 },
-  normal: { fastChance: [0.95, 0.85, 0.75, 0.7, 0.75, 0.9], fumble: 0.08, perfect: 0.5, takeoff: [0.3, 0.9], hesitate: 0.08, hesitateTime: [0.15, 0.35], timingNoise: 0.04, reaction: [0.3, 0.5], slideHubs: false, turnRate: 6 },
-  hard: { fastChance: [1, 1, 1, 1, 1, 1], fumble: 0.03, perfect: 0.85, takeoff: [0.2, 0.5], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0.025, reaction: [0.18, 0.3], slideHubs: true, turnRate: 8 },
+export const RACE_PROFILES: Record<BotProfileName, Profile> = {
+  beginner: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.3, 0.7], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0, reaction: [0.3, 0.3], slideHubs: false, turnRate: 6, hop: 0 },
+  easy: { fastChance: [0, 0, 0, 0, 0, 0], fumble: 0, perfect: 0, takeoff: [0.5, 1.4], hesitate: 0.9, hesitateTime: [0.3, 0.38], timingNoise: 0, reaction: [0.9, 1.2], slideHubs: false, turnRate: 4, hop: 0 },
+  normal: { fastChance: [0.98, 0.97, 0.96, 0.95, 0.97, 0.98], fumble: 0.08, perfect: 0.4, takeoff: [0.3, 0.9], hesitate: 0.08, hesitateTime: [0.15, 0.35], timingNoise: 0.04, reaction: [0.4, 0.9], slideHubs: false, turnRate: 5.5, hop: 0.08, maxBlue: 1 },
+  hard: { fastChance: [1, 1, 1, 1, 1, 1], fumble: 0.03, perfect: 0.85, takeoff: [0.2, 0.5], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0.025, reaction: [0.18, 0.3], slideHubs: true, turnRate: 8, hop: 0.9 },
+  expert: { fastChance: [1, 1, 1, 1, 1, 1], fumble: 0, perfect: 1, takeoff: [0.2, 0.2], hesitate: 0, hesitateTime: [0, 0], timingNoise: 0, reaction: [0.15, 0.15], slideHubs: true, turnRate: 10, hop: 1 },
 };
 
 type Plan = { airAt: number; dashAt: number; air2At?: number };
@@ -286,7 +293,10 @@ export class RaceBot {
   private path: RaceLink[] = [];
   private index = 0;
   private accumulator = 0;
-  private air: { t: number; plan: Plan | null; airDone: boolean; air2Done?: boolean; dashDone: boolean; perfect: boolean; link: RaceLink; aimLat?: number; aimAlong?: number } | null = null;
+  private air: { t: number; plan: Plan | null; airDone: boolean; air2Done?: boolean; dashDone: boolean; perfect: boolean; link: RaceLink; aimLat?: number; aimAlong?: number; hop?: RaceRamp; hopTop?: number } | null = null;
+  /** Dash hops: the run-up already decided on, and whether to hop it. */
+  private hopFor: RaceLink | null = null;
+  private hopYes = false;
   private readonly slots: RaceSlot[];
   /** Walls each drift send can meet, in that send's frame (lateral from the lip's lane centre). */
   private readonly barriers = new Map<RaceLink, Barrier[]>();
@@ -306,7 +316,7 @@ export class RaceBot {
 
   constructor(layout: RaceLayout, readonly half: RaceHalf, readonly difficulty: BotProfileName, colliders: THREE.Box3[], ramps: RampSurface[], pads: SpeedPad[] = [], seed = 1) {
     this.body = new RacerBody(colliders, ramps, pads);
-    this.profile = PROFILES[difficulty];
+    this.profile = RACE_PROFILES[difficulty];
     for (const d of layout.decks) this.decks.set(d.id, d);
     for (const r of layout.ramps) this.ramps.set(r.id, r);
     this.rngState = seed * 7919 + 17;
@@ -314,6 +324,8 @@ export class RaceBot {
     for (const k of half.links) if (k.drift !== undefined) this.barriers.set(k, flightBarriers(layout, half.side, k));
     this.pads = pads;
     this.lines = half.sections.map((_, i) => this.rand() < (this.profile.fastChance[i] ?? 1));
+    let blue = 0;
+    for (let i = 0; i < this.lines.length; i++) if (!this.lines[i] && ++blue > (this.profile.maxBlue ?? 99)) this.lines[i] = true;
     this.reaction = this.profile.reaction[0] + this.rand() * (this.profile.reaction[1] - this.profile.reaction[0]);
     for (const k of half.links) {
       if (k.move !== 'send' || k.chainFrom === undefined) continue;
@@ -459,6 +471,8 @@ export class RaceBot {
     if (!b.grounded && this.air && this.air.aimLat !== undefined) {
       // Drift send: aim straight at the landing point, as the plan assumed.
       aimAlong = this.air.aimAlong!; aimLat = this.air.aimLat;
+      // A hop that carries to the lip: never aim at a point behind you.
+      if (this.air.hop && (aimAlong - this.along(this.air.link.axis)) * this.air.link.dir < 5) aimAlong = this.along(this.air.link.axis) + this.air.link.dir * 8;
     } else if (!b.grounded && this.air) {
       const airLatVel = this.air.link.axis === 'z' ? b.velocity.x : b.velocity.z;
       aimAlong = this.along(this.air.link.axis) + this.air.link.dir * lookahead;
@@ -477,6 +491,17 @@ export class RaceBot {
     const tx = axis === 'z' ? aimLat : aimAlong, tz = axis === 'z' ? aimAlong : aimLat;
     const want = Math.atan2(-(tx - b.position.x), -(tz - b.position.z));
     let d = want - b.yaw;
+    // Into the needle: kill the sideways speed first (steer against it), or the funnel's far wall stops you dead.
+    const via = k.via ? this.ramps.get(k.via) : undefined;
+    const narrow = b.grounded && fastLink && via !== undefined && via.lat1 - via.lat0 < 3 && b.rampGrade === 0;
+    if (narrow) {
+      const off = this.lat(k.axis) - lane, dv = Math.max(-7, Math.min(7, -off * 3.2)) - latVel;
+      if (Math.abs(dv) > 0.6) {
+        const side = Math.max(-1, Math.min(1, dv / 2.5)), ahead = k.dir * (1.05 - Math.abs(side));
+        const ax = k.axis === 'z' ? side : ahead, az = k.axis === 'z' ? ahead : side;
+        d = Math.atan2(-ax, -az) - b.yaw;
+      }
+    }
     while (d > Math.PI) d -= Math.PI * 2;
     while (d < -Math.PI) d += Math.PI * 2;
     const maxTurn = this.profile.turnRate * DT;
@@ -486,14 +511,18 @@ export class RaceBot {
     if (!b.grounded) {
       // Slid off the big drop's lip: plan the two air jumps and the dash from the speed it left with.
       if (!this.air && k.move === 'send' && k.combo === 'slide-off' && (this.along(k.axis) - this.farEdge(this.decks.get(k.from)!, k)) * k.dir > 0) this.slideOff(k);
+      // Skipped over a short lip off the chute's bottom: still in coyote time, so jump now.
+      else if (!this.air && k.move === 'send' && k.combo !== 'slide-off' && toEdge < 0.5 && b.coyote > 0) this.launch(k, toEdge);
       if (this.air) {
         this.air.t += DT;
         const plan = this.air.plan;
+        // Dash hop: dash as soon as the view points down the chute.
+        if (this.air.hop && !this.air.dashDone && this.air.t > 0.05 && Math.abs(d) < 0.03 && b.canDash()) { b.dash(); this.air.dashDone = true; }
         if (plan && !this.air.airDone && plan.airAt >= 0 && this.air.t >= plan.airAt) { input.jumpPress = true; this.air.airDone = true; }
         else if (plan && plan.air2At !== undefined && !this.air.air2Done && this.air.t >= plan.air2At) { input.jumpPress = true; this.air.air2Done = true; }
         if (plan && !this.air.dashDone && plan.dashAt >= 0 && this.air.t >= plan.dashAt) { input.dash = true; this.air.dashDone = true; b.dash(); input.dash = false; }
         if (this.air.perfect && b.velocity.y < 0 && b.airTime > 0.25) {
-          const target = this.decks.get(this.air.link.to)!, h = b.position.y - EYE - target.top;
+          const h = b.position.y - EYE - (this.air.hop ? this.hopGround(this.air.hop, this.air.hopTop!, this.air.link) : this.decks.get(this.air.link.to)!.top);
           const g = MOMENTUM.gravity, vy = -b.velocity.y, t = h > 0 ? (-vy + Math.sqrt(vy * vy + 2 * g * h)) / g : 0;
           if (t < 0.06) { input.slidePress = true; this.air.perfect = false; }
         }
@@ -513,6 +542,7 @@ export class RaceBot {
     } else if (fastLink && k.move === 'pad') {
       input.slideHeld = aligned && speed > MOMENTUM.sprintSpeed + 1;
     } else if (fastLink) {
+      if (k.move === 'ramp' && onFrom && !onRamp && this.hop(k, from, speed)) return;
       if (k.move === 'ramp') {
         // The chute: slide from just before it all the way down (on the crossing, after the turn).
         // Slide only once lined up: a slide barely steers. Hubs are slid only to keep built speed.
@@ -523,7 +553,7 @@ export class RaceBot {
         const drift = Math.abs(this.lat(k.axis) + latVel * left / Math.max(speed, 1) - lane);
         // Into the big drop's lip: stay low the whole way (the bar is over its far end).
         const intoBar = this.path[this.index + 1]?.combo === 'slide-off';
-        input.slideHeld = intoBar || (onRamp && latErr < laneHalf - (b.sliding ? 0.3 : 0.7) && drift < laneHalf - 0.6) || (aligned && toEdge < 2.5) || (this.profile.slideHubs && latErr < 2 && speed > 14 && from.id !== 'crossing');
+        input.slideHeld = intoBar || (onRamp && latErr < laneHalf - (b.sliding ? 0.3 : 0.7) && drift < laneHalf - 0.6) || (aligned && toEdge < 2.5) || (this.profile.slideHubs && latErr < 2 && speed > 14 && from.id !== 'crossing' && !(narrow && Math.abs(latVel) > 1));
         // Too slow for a chain send (a missed perfect landing): bail out sideways to the blue line, like a player would.
         const need = this.chainNeed.get(k.from);
         if (need !== undefined && onFrom && !b.sliding && speed < need) this.bail(k.from);
@@ -547,6 +577,42 @@ export class RaceBot {
     }
     // Drops and blue ramps: just run. Slots: get low whatever the line.
     if (this.slotAhead(k)) input.slideHeld = true;
+  }
+
+  /**
+   * Dash hop: before a chute, jump, turn the view down the chute, dash in the air (a dash sends all
+   * the speed where the runner looks, so it also takes the corner) and land perfectly, on the flat
+   * or on the chute's upper part. A player's trick: the ground gives neither the speed nor the turn.
+   */
+  private hop(k: RaceLink, from: RaceDeck, speed: number): boolean {
+    const b = this.body, r = k.via ? this.ramps.get(k.via) : undefined;
+    if (this.profile.hop <= 0 || !r || speed < MOMENTUM.sprintSpeed - 1 || b.dashCooldown > 0.08 || b.energy < FEEL.airDashAbilityCost) return false;
+    if (this.hopFor === k && !this.hopYes) return false;
+    const width = Math.abs(r.lat1 - r.lat0);
+    if (width < 3) return false; // the needle: too narrow to land in
+    const lane = (r.lat0 + r.lat1) / 2, lipA = r.sB, here = this.along(k.axis), lat = this.lat(k.axis);
+    const dA = (lipA - here) * k.dir, dL = lane - lat, dist = Math.hypot(dA, dL);
+    const t = takeoff(speed, b.sliding), v = t.v + skillGain(MOMENTUM.dashBoost, t.v), va = v * dA / dist;
+    // Where it comes down (a small dash glide included), on the deck or on the chute.
+    const slope = (r.yB - r.yA) / Math.abs(r.sB - r.sA), toRamp = (r.sA - here) * k.dir;
+    const glide = MOMENTUM.gravity * (1 - FEEL.airDashGlideGravity) * FEEL.airDashGlideTime;
+    let T = 0.3;
+    for (; T < 2; T += 0.02) { const y = (t.vy + glide) * T - 0.5 - 11 * T * T, a = va * T - toRamp; if (y <= (a > 0 ? slope * a : 0)) break; }
+    const land = va * T, left = dA - land, latAt = lat + dL * land / dA;
+    // It must come down in the lane, with room to slide before the lip.
+    if (left < 6 || (land > toRamp - 1 && Math.abs(latAt - lane) > width / 2 - 1.2)) return false;
+    // A corner is only cut once the line down the chute is open; a straight run-up hops at once.
+    // Before the beam the line must be nearly straight: the beam is narrow.
+    if (Math.abs(dL) / dA > (this.path[this.index + 1]?.combo === 'beam-dash' ? 0.06 : 0.3)) return false;
+    if (this.hopFor !== k) { this.hopFor = k; this.hopYes = this.rand() < this.profile.hop; if (!this.hopYes) return false; }
+    this.input.jumpPress = true;
+    this.air = { t: 0, plan: null, airDone: true, dashDone: false, perfect: this.rand() < this.profile.perfect, link: k, aimLat: lane, aimAlong: lipA, hop: r, hopTop: from.top };
+    return true;
+  }
+  /** Ground height under a dash hop: the deck, then the chute. */
+  private hopGround(r: RaceRamp, top: number, k: RaceLink): number {
+    const past = (this.along(k.axis) - r.sA) * k.dir;
+    return past > 0 ? r.yA + (r.yB - r.yA) * Math.min(1, past / Math.abs(r.sB - r.sA)) : top;
   }
 
   /** Leave the orange line from `deckId` by its recovery hop and take the blue line from there. */

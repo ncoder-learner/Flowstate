@@ -406,7 +406,7 @@ function checkNeedle(layout: RaceLayout): boolean {
 }
 
 /** Race bot time on one half (the movement model, not a playtest). */
-function botTime(layout: RaceLayout, side: Side, difficulty: BotProfileName, seed: number): { time: number; falls: number; perfects: number } {
+export function botTime(layout: RaceLayout, side: Side, difficulty: BotProfileName, seed: number): { time: number; falls: number; perfects: number } {
   const course = buildRaceCourse(layout);
   const half = layout.halves[side];
   const bot = new RaceBot(layout, half, difficulty, course.collidersFor(side), course.ramps, course.pads, seed);
@@ -507,6 +507,17 @@ export function runRaceCheck(): boolean {
   const easyOk = eMin >= beginner + 5 && eMax <= beginner + 10;
   console.log(`  beginner blue line ${beginner.toFixed(2)} s · easy over 10 races ${eMin.toFixed(1)}-${eMax.toFixed(1)} s (median ${eMed.toFixed(1)}): +${(eMin - beginner).toFixed(1)} to +${(eMax - beginner).toFixed(1)} s ${easyOk ? 'ok (5-10 s slower)' : 'FAIL (must be 5-10 s slower)'}`);
   if (!easyOk) ok = false;
+  // Expert yardstick: Hard's brain with no lag, no noise, every landing perfect. Hard must stay within 2.5 s of it
+  // (median) and still vary; Normal sits between, with few very slow runs.
+  const expert = botTime(layout, 'A', 'expert', 1), spread = (d: BotProfileName, n: number) => {
+    const r = Array.from({ length: n }, (_, i) => botTime(layout, 'A', d, i + 1)), t = r.map(x => x.time).sort((a, b) => a - b);
+    return { min: t[0], med: t[Math.floor(n / 2)], p90: t[Math.floor(n * 0.9)], max: t[n - 1], falls: r.reduce((a, x) => a + x.falls, 0) };
+  };
+  const nS = spread('normal', 40), hS = spread('hard', 40), show = (s: typeof nS) => `median ${s.med.toFixed(1)} s, fastest ${s.min.toFixed(1)}, 90% under ${s.p90.toFixed(1)}, slowest ${s.max.toFixed(1)}, ${s.falls} falls`;
+  console.log(`  expert estimate (perfect run of the orange line) ${expert.time.toFixed(1)} s, ${expert.falls} falls`);
+  console.log(`  normal over 40 races: ${show(nS)}\n  hard over 40 races: ${show(hS)}`);
+  if (expert.falls || hS.med > expert.time + 2.5 || hS.max - hS.min < 1) { ok = false; console.log('  FAIL hard must run within 2.5 s of the expert estimate and still vary'); }
+  if (nS.med < 48 || nS.med > 52 || nS.p90 > 59 || nS.falls > 4) { ok = false; console.log('  FAIL normal must have a median of 48-52 s with 90% under 59 s'); }
   console.log(`  route ${A.routeLength.toFixed(0)} m`);
   console.log(ok ? '\nRace layout check PASSED' : '\nRace layout check FAILED');
   return ok;

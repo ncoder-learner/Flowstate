@@ -54,6 +54,10 @@ function knockTravel(layout: ArenaLayout, x: number, z: number, top: number, dx:
 /** A stand-in for a decent human player (a guess, not data): between Normal and Hard, a little slow to dodge. */
 export const DECENT: FightProfile = { reaction: 0.34, aim: 0.18, pulseRange: 4.6, pulseChance: 0.8, dodge: 0.25, dashAttack: 0.3, tackle: 0.3, recoverDash: 0.95, turnRate: 6.5, centreBias: 0.4, idle: 0, sloppy: 0.08 };
 
+/** The same player once they have learned the combo: dash in, pulse on arrival. */
+export const COMBO: FightProfile = { ...DECENT, combo: 0.6 };
+export const DASH_ONLY: FightProfile = { ...COMBO, noPulse: true };
+
 /** Knock a fighter on the core (the rest broken) from (x, z) along +dir; it fights back after the stun. Off or not, and how far it went. */
 function knockRecover(layout: ArenaLayout, x: number, z: number, dx: number, dz: number, push: number, lift: number): { travel: number; off: boolean } {
   const course = buildArenaCourse(layout), core = layout.zones.find(q => q.id === 'core')!;
@@ -76,7 +80,7 @@ function knockRecover(layout: ArenaLayout, x: number, z: number, dx: number, dz:
 }
 
 /** One fight, a DECENT stand-in for the player. */
-function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfile = DECENT) {
+export function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfile = DECENT) {
   let s = seed;
   const realRandom = Math.random;
   Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -248,7 +252,8 @@ export function runArenaCheck(quick = false): boolean {
 
   if (quick) { console.log(ok ? 'Arena quick check passed' : 'Arena quick check FAILED'); return ok; }
   // Bot against bot.
-  const N = Number(process.env.ARENA_N) || 20;
+  // 60 fights a side: at 20 the win rate swings by 10 points from luck alone.
+  const N = Number(process.env.ARENA_N) || 60;
   console.log(`  bot against bot, ${N} fights each (player side = DECENT, a stand-in for a decent player; simulated, not a playtest):`);
   const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.3], normal: [0.15, 0.45], hard: [0.7, 1] };
   for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
@@ -256,11 +261,15 @@ export function runArenaCheck(quick = false): boolean {
     const wins = fights.filter(f => f.winner === 'rival').length, losses = fights.filter(f => f.winner === 'player').length, kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);
     const sd = fights.reduce((a, f) => a + f.selfDestructs[1], 0), sdMe = fights.reduce((a, f) => a + f.selfDestructs[0], 0), sudden = fights.filter(f => /CORE/.test(f.reason)).length;
     const rate = (wins + (N - wins - losses) / 2) / N;
-    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (draws ${N - wins - losses}, rate ${(rate * 100).toFixed(0)}%) · knock-offs per fight ${(kos / N).toFixed(1)} · scores ${fights.map(f => f.score.join('-')).join(' ')} · sudden death ${sudden} · self-destructs rival ${sd}, player side ${sdMe}`);
+    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (draws ${N - wins - losses}, rate ${(rate * 100).toFixed(0)}%) · knock-offs per fight ${(kos / N).toFixed(1)} · scores ${fights.slice(0, 12).map(f => f.score.join('-')).join(' ')} · sudden death ${sudden} · self-destructs rival ${sd}, player side ${sdMe}`);
     if (fights.some(f => !f.done)) fail(`a ${d} fight did not end`);
     if (kos === 0) fail(`no knock-offs in ${d} fights`);
     if (sd > N * 1.5) fail(`the ${d} bot falls off on its own too often (${sd} in ${N} fights)`);
     if (rate < target[d][0] || rate > target[d][1]) fail(`${d} win rate against DECENT ${(rate * 100).toFixed(0)}% is outside ${target[d][0] * 100}-${target[d][1] * 100}%`);
+  }
+  for (const d of ['normal', 'hard'] as BotDifficulty[]) {
+    const rate = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) { const f = simFight(d, (11 + i * 12) * 7919, who); w += f.winner === 'player' ? 1 : f.winner === 'draw' ? 0.5 : 0; } return (w / N * 100).toFixed(0) + '%'; };
+    console.log(`    dash + pulse combo player against ${d}: wins ${rate(COMBO)} of ${N} (the same dashes with no pulse: ${rate(DASH_ONLY)})`);
   }
   {
     const mirror = Array.from({ length: 6 }, (_, i) => simFight('normal', (5 + i * 9) * 104729, FIGHT_PROFILES.normal));
