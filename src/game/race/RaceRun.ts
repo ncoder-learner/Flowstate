@@ -5,7 +5,7 @@ import { buildRaceCourse, RACE_BUMP_RADIUS, RACE_LAYOUT, type RaceCourse, type R
 import { RaceBot, type BotDifficulty } from './RaceBot';
 import { MAT } from '../duel/GauntletCourse';
 import { buildArenaCourse, type ArenaCourse } from '../arena/ArenaCourse';
-import { arenaBar, arenaHud, disposeArenaFight, startArenaFight, updateArenaFight, type ArenaFight, type ArenaHost } from '../arena/ArenaFight';
+import { arenaBar, arenaHud, disposeArenaFight, MISSION_INTRO, startArenaFight, updateArenaFight, type ArenaBarOut, type ArenaFight, type ArenaHost } from '../arena/ArenaFight';
 
 /**
  * Showdown race runtime (Phase 1: The Run). The player runs side A, the bot side B.
@@ -415,12 +415,13 @@ export function raceOutcome(run: RaceRun): RaceOutcome {
 
 /** Race bar (place, both runners on one track, gap) and the big countdown, written into one reused object. */
 /** goal: the big line under the countdown (what to do), empty once the race is under way. */
-export interface RaceBarState { place: string; you: number; rival: number; count: string; meta: string; cue: RaceCue; goal: string; prompt: string; promptHot: boolean; card: boolean }
+export interface RaceBarState extends ArenaBarOut { cue: RaceCue }
 export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
   if (run.fight) { arenaBar(run.fight, out); out.cue = ''; return out; }
-  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false;
+  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false; out.reveal = false; out.mission.on = false;
   out.count = run.state === 'ready' ? 'CLICK TO START' : run.state === 'countdown' ? String(Math.max(1, Math.ceil(run.countdown))) : run.state === 'racing' && run.time < 0.8 ? 'GO' : '';
   out.goal = run.state === 'ready' || run.state === 'countdown' || (run.state === 'racing' && run.time < 1.5) ? 'BEAT YOUR RIVAL TO THE ARENA' : '';
+  out.sub = out.goal ? MISSION_INTRO : '';
   const p = run.player, r = run.rival;
   out.place = p.finished ? (r.finished && r.time < p.time ? '2ND' : '1ST') : r.finished ? '2ND' : p.progress >= r.progress ? '1ST' : '2ND';
   if (run.state !== 'racing' && run.state !== 'done') { out.meta = 'RIVAL · ' + DIFFICULTY_NAME[run.difficulty]; return out; }

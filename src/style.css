@@ -436,3 +436,26 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .arena-dash.flash{animation:dashflash .3s steps(2) infinite}
 @keyframes dashflash{50%{background:rgba(225,116,48,.45)}}
 .arena-pulse{left:auto;right:calc(50% + 232px);background:linear-gradient(90deg,rgba(63,208,242,.28) var(--fill,100%),rgba(6,14,24,.7) var(--fill,100%))}
+
+.race-goal[data-sub]:not([data-sub=""])::after{content:attr(data-sub);display:block;margin-top:10px;font:700 24px/1.2 'Barlow Condensed',sans-serif;letter-spacing:.04em;color:#ffd98a;text-shadow:0 2px 10px #000}
+.mission-card{position:absolute;inset:0;z-index:6;display:grid;place-items:center;perspective:1100px;background:radial-gradient(circle,rgba(2,6,12,.35),rgba(2,6,12,.82));pointer-events:none;font-family:'Barlow Condensed',sans-serif;animation:missionfade 3.2s both}
+.mission-flip{position:relative;width:min(88vw,560px);height:min(62vh,360px);transform-style:preserve-3d;animation:missionflip 3.2s cubic-bezier(.2,.9,.25,1) both}
+.mission-back,.mission-front{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 34px;border-radius:18px;backface-visibility:hidden;text-align:center;background:linear-gradient(160deg,#0c1a2b,#060b14);border:2px solid #ffd35a;box-shadow:0 0 60px rgba(255,211,90,.35)}
+.mission-front{transform:rotateY(180deg)}
+.mission-back b{font:900 190px/1 'Barlow Condensed',sans-serif;color:#ffd35a}
+.mission-card small{font-size:18px;font-weight:700;letter-spacing:.3em;color:#ffd98a}
+.mission-front b{font:900 88px/1 'Barlow Condensed',sans-serif;letter-spacing:.04em;color:#fff;text-shadow:0 0 30px rgba(255,211,90,.6)}
+.mission-front p{margin:0;font-size:27px;line-height:1.15;font-weight:700;color:#e9f6ff}
+.mission-front em{font-style:normal;font-size:18px;font-weight:800;letter-spacing:.1em;color:#3fd0f2}
+.mission-front span{font-size:17px;color:#a9c0cf}
+@keyframes missionflip{0%{transform:translateY(70vh) rotateY(0) scale(.7)}12%{transform:translateY(0) rotateY(0) scale(1)}18%{transform:rotateY(180deg) scale(1.14)}24%,90%{transform:rotateY(180deg) scale(1)}100%{transform:rotateY(180deg) scale(.5) translateY(-40vh)}}
+@keyframes missionfade{0%{opacity:0}8%,90%{opacity:1}100%{opacity:0}}
+.mission-panel{position:absolute;top:112px;left:28px;width:min(40vw,290px);padding:10px 16px 12px;border:1px solid rgba(255,211,90,.6);border-radius:10px;background:rgba(6,12,22,.82);color:#e9f6ff;pointer-events:none;font-family:'Barlow Condensed',sans-serif}
+.mission-panel small{display:block;font-size:12px;font-weight:700;letter-spacing:.2em;color:#ffd98a}
+.mission-panel b{font:900 30px/1.1 'Barlow Condensed',sans-serif;letter-spacing:.05em}
+.mission-panel span{font-size:19px;font-weight:800;letter-spacing:.05em;color:#ffd35a}
+.mission-panel p{margin:2px 0 0;font-size:16px;font-weight:600;letter-spacing:.04em}
+.mission-bar{height:8px;margin:6px 0;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden}
+.mission-bar i{display:block;height:100%;background:#ffd35a;transform:scaleX(0);transform-origin:left}
+.mission-panel[data-cue=gain]{box-shadow:0 0 26px rgba(255,211,90,.75)}
+.mission-panel[data-cue=loss]{border-color:#ff3d6e;box-shadow:0 0 30px rgba(255,61,110,.85)}

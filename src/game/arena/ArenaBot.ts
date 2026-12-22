@@ -1,5 +1,5 @@
 /**
- * Showdown arena bot (Phase 2): a simple fighter on the player's physics.
+ * Showdown arena bot (Phase 2, missions in Phase 3): a simple fighter on the player's physics.
  *
  * BODY: RacerBody (src/game/race/RaceBot.ts), the player controller rule for rule, against
  * the arena's live collider and ramp lists (a broken zone is gone for the bot too).
@@ -14,12 +14,17 @@
  *   edges:   leaves a zone that is about to break; Hard works round to the centre side
  *            of the player, so its hits send the player outward;
  *   recover: knocked off, it steers back with its air jumps and dash.
- * No cheating: the same speeds, jumps, dash and cooldowns as the player.
+ *   mission: works its own real objective, sometimes stands on a decoy instead (a bluff), and goes
+ *            to break up the player's work. Which of the player's three objectives is real is a
+ *            GUESS: `suspicion` grows only where the bot has seen the player linger.
+ * No cheating: the same speeds, jumps, dash and cooldowns as the player, and the player's mission
+ * is not in what it is given (MissionView holds the positions of the player's objectives, no more).
  */
 import * as THREE from 'three';
 import { FEEL } from '../../config';
 import type { RampSurface } from '../Momentum';
 import { RacerBody, type BotDifficulty, type RacerInput } from '../race/RaceBot';
+import { onNode, WORK_RADIUS, type MissionView, type ObjectiveNode } from './Missions';
 import { ARENA_DASH, groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
 
 const DT = 1 / 120, EYE = 1.7;
@@ -42,15 +47,23 @@ export interface FightProfile {
   idle: number;
   /** Chance a pulse is thrown early, from too far out (a wasted pulse). */
   sloppy: number;
+  /** Chance per plan (every few seconds) to stand on a decoy instead of the real objective. */
+  fake: number;
+  /** Seconds a bluff is held (up to 1.5 times this). */
+  bluffTime: number;
+  /** Chance per plan to go and break up the player's work, scaled by how sure the bot is that the objective is real. */
+  interrupt: number;
+  /** Chance per plan to just hunt the player. */
+  hunt: number;
   /** Chance per decision to open with the dash + pulse combo (dash into range, pulse on arrival). Only the checker's simulated player uses it. */
   combo?: number;
   /** The checker's control: the same dashes with no pulses at all. */
   noPulse?: boolean;
 }
 export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
-  easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35 },
-  normal: { reaction: 0.38, aim: 0.3, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.22 },
-  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0 },
+  easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35, fake: 0.6, bluffTime: 4, interrupt: 0.25, hunt: 0.3 },
+  normal: { reaction: 0.38, aim: 0.3, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.22, fake: 0.45, bluffTime: 2.5, interrupt: 0.6, hunt: 0.35 },
+  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0, fake: 0.15, bluffTime: 1.2, interrupt: 1.1, hunt: 0.35 },
 };
 
 /** What the bot sees each tick (filled by the fight, one reused object). */
@@ -61,6 +74,8 @@ export interface ArenaSense {
   /** Sudden death: the core's position, or null. */
   core: { x: number; z: number; top: number } | null;
   pulseReady: boolean;
+  /** The bot's own mission and where the player's objectives stand (not which is real), or null. */
+  mission: MissionView | null;
 }
 
 type Mode = 'chase' | 'dashAttack' | 'tackle' | 'dodge' | 'idle';
@@ -87,6 +102,14 @@ export class ArenaBot {
   private recoverDashUsed = false;
   private recoverWithDash = false;
   private rng: number;
+  /** What it is doing about the missions, re-planned every few seconds. */
+  plan: 'mission' | 'fake' | 'interrupt' | 'hunt' = 'mission';
+  private planTime = 0;
+  private fakeNode = 0;
+  private fakeDwell = 0;
+  private settled = 0;
+  /** Seconds it has seen the player linger at each of the player's objectives (fades). */
+  readonly suspicion = [0, 0, 0];
   private readonly goal = new THREE.Vector3();
   private readonly waypoint = { x: 0, z: 0 };
   /** Heading for a ramp's line-up point (arrive slowly enough to turn onto it). */
@@ -206,6 +229,61 @@ export class ArenaBot {
     return best;
   }
 
+  /** Which of the player's objectives the player is standing at, or -1. */
+  private playerAt(sense: ArenaSense): number {
+    if (!sense.mission || !sense.playerAlive) return -1;
+    const p = sense.player;
+    this.eyes.x = p.x; this.eyes.y = p.y; this.eyes.z = p.z;
+    return sense.mission.theirNodes.findIndex(n => onNode(n, this.eyes, WORK_RADIUS));
+  }
+  private readonly eyes = { x: 0, y: 0, z: 0, alive: true };
+
+  /** Watch the player, and every few seconds choose: work, bluff, break up their work, or hunt. */
+  private planMissions(sense: ArenaSense): void {
+    const at = this.playerAt(sense), s = this.suspicion, P = this.profile;
+    for (let i = 0; i < 3; i++) s[i] = Math.max(0, s[i] + (i === at ? DT : -DT * 0.04));
+    this.planTime -= DT;
+    const m = sense.mission!.mine, p = this.body.position, gap = Math.hypot(sense.player.x - p.x, sense.player.z - p.z);
+    // A bluff lasts until it has been seen standing there a moment.
+    if (this.plan === 'fake') { const n = m.nodes[this.fakeNode]; if (Math.hypot(n.x - p.x, n.z - p.z) < 1.8) this.fakeDwell -= DT; if (this.fakeDwell <= 0 || sense.warn.has(n.zone)) this.planTime = 0; }
+    // The player settling on an objective is worth a fresh decision, once a visit.
+    if (at < 0) this.settled = 0;
+    else if (this.settled >= 0) { this.settled += DT; if (this.settled > 1.2 + P.reaction * 2) { this.settled = -1; if (this.plan !== 'interrupt') this.planTime = 0; } }
+    if (this.planTime > 0) return;
+    const bluffed = this.plan === 'fake';
+    this.planTime = 2 + this.rand() * 2.5;
+    const sure = at < 0 ? 0 : s[at] / (s[0] + s[1] + s[2] + 1.5);
+    if (at >= 0 && this.rand() < P.interrupt * (0.45 + sure)) { this.plan = 'interrupt'; this.planTime += 3; return; }
+    if (sense.playerAlive && gap < 26 && this.rand() < P.hunt) { this.plan = 'hunt'; this.planTime += 2; return; }
+    // Bluff at the nearer decoy, if it is not a trek, and only with the player there to see it.
+    if (!m.carrying && !bluffed && sense.playerAlive && this.rand() < P.fake) {
+      let i = -1, best = 30;
+      for (const n of m.nodes) { const d = Math.hypot(n.x - p.x, n.z - p.z); if (n.index !== m.real && !sense.warn.has(n.zone) && d < best) { best = d; i = n.index; } }
+      if (i >= 0) { this.plan = 'fake'; this.fakeNode = i; this.fakeDwell = P.bluffTime * (1 + this.rand() * 0.5); this.planTime = 6 + P.bluffTime; return; }
+    }
+    this.plan = 'mission';
+  }
+
+  /** The objective to stand on now, the centre with a core in hand, or null to go for the player. */
+  private post(sense: ArenaSense, dist: number): { x: number; z: number } | null {
+    const view = sense.mission;
+    if (!view) return null;
+    const m = view.mine;
+    if (sense.playerAlive && (this.plan === 'interrupt' || this.plan === 'hunt')) return null;
+    const node: ObjectiveNode = m.nodes[this.plan === 'fake' ? this.fakeNode : m.real], p = this.body.position;
+    if (m.carrying) return this.layout.core;
+    if (sense.warn.has(node.zone)) return null;
+    // Defend the spot: a player this close to it gets fought.
+    const near = Math.hypot(node.x - p.x, node.z - p.z) < 7;
+    if (sense.playerAlive && near && dist < 8) return null;
+    // Ring Out: hit them from inside the zone, so go for a player who is in it.
+    if (m.kind === 'ringout' && this.plan === 'mission' && sense.playerAlive) {
+      const z = this.layout.zones.find(q => q.id === node.zone)!, px = sense.player.x, pz = sense.player.z;
+      if (px > z.x0 - 6 && px < z.x1 + 6 && pz > z.z0 - 6 && pz < z.z1 + 6) return null;
+    }
+    return node;
+  }
+
   private think(sense: ArenaSense): void {
     const b = this.body, input = this.input, p = b.position, P = this.profile;
     input.jumpPress = false; input.slidePress = false; input.dash = false; input.forward = false; input.slideHeld = false;
@@ -282,10 +360,13 @@ export class ArenaBot {
 
     // --- Where to go ---
     let gx: number, gz: number, run = true;
+    if (sense.mission && !sense.core) this.planMissions(sense);
+    const post = sense.core ? null : this.post(sense, dist);
     const safe = this.safeZone(sense, p);
     const leave = myZone && (sense.warn.has(myZone) || sense.broken.has(myZone)) && !sense.core;
     if (sense.core) { gx = sense.core.x; gz = sense.core.z; }
     else if (leave && safe) { gx = (safe.x0 + safe.x1) / 2; gz = (safe.z0 + safe.z1) / 2; }
+    else if (post) { gx = post.x; gz = post.z; }
     else if (!sense.playerAlive) { const c = safe ?? this.layout.zones[0]; gx = (c.x0 + c.x1) / 2; gz = (c.z0 + c.z1) / 2; }
     else {
       gx = sense.player.x; gz = sense.player.z;
@@ -337,11 +418,15 @@ export class ArenaBot {
       if (!this.ground(p.x + b.velocity.x * 0.25, p.z + b.velocity.z * 0.25, sense, -0.3)) { input.slideHeld = false; input.forward = false; this.mode = 'chase'; }
       return;
     }
+    // At its post: stand there and watch the player.
+    if (post && !leave && Math.hypot(post.x - p.x, post.z - p.z) < 1.2 + speed * 0.08) { this.turnToward(sense.player.x, sense.player.z, 1, true); return; }
     // Chase: face the player when close (to pulse), else the goal.
-    if (sense.playerAlive && dist < 6 && !sense.core && !leave && !onRamp && myZone === this.zoneOf(sense.player.x, sense.player.z, sense)) this.turnToward(sense.player.x, sense.player.z, 1, true);
+    if (!post && sense.playerAlive && dist < 6 && !sense.core && !leave && !onRamp && myZone === this.zoneOf(sense.player.x, sense.player.z, sense)) this.turnToward(sense.player.x, sense.player.z, 1, true);
     else this.turnToward(gx, gz);
     const toGoal = Math.hypot(gx - p.x, gz - p.z);
     input.forward = run && toGoal > 0.8 && !(this.liningUp && speed > 5);
+    // Arriving at a post: slow down and turn onto it, or a sprint circles it for ever.
+    if (post && gx === post.x && gz === post.z && toGoal < 8) input.forward = input.forward && Math.abs(this.yawErr(gx, gz)) < 0.5 && speed < 3 + toGoal * 1.6;
     // Never off an edge on purpose: brake when the ground ahead runs out.
     if (b.grounded) {
       const look = Math.max(1.6, speed * 0.42), fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);

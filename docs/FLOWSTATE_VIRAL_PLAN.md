@@ -92,11 +92,16 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 
 ### v1 missions
 Missions should look alike on purpose, so any action could be real or a bluff:
-- **Beacon**: activate your real objective node for a total of N seconds.
-- **High Ground**: stand on your real elevated objective for 20 s total.
-- **Ring Out**: knock the opponent off the arena once while standing in your real zone.
-- **Courier**: carry a core from your real objective to the center.
-- **Puppet**: make the opponent touch your real objective node.
+- **Beacon**: activate your real objective node for a total of 14 s.
+- **High Ground**: stand on your real elevated objective (core or spire) for 24 s total, in a wider circle.
+- **Ring Out**: knock the opponent off the arena 3 times while standing in your real zone (owner decision,
+  2026-12-21, since Phase 2 fights averaged about 5 knock-offs).
+- **Courier**: carry a core from your real objective to the center, twice. Falling off drops it.
+- **Puppet**: make the opponent touch your real objective node, 3 times.
+
+Shared rules (Phase 3): knocking someone off at one of their objectives steals up to 34% of a mission. When a
+zone breaks, its objectives move to a surviving zone and keep their progress. **Overcharge** from 40 s:
+objectives charge three times as fast and steals double, so stalemates break before the 90 s core.
 
 ### v1 gear (pick one)
 - **Bounce pad**: place it once, launches anyone who steps on it.
