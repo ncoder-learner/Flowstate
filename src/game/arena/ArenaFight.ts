@@ -4,7 +4,8 @@
  * ============================================================================
  * After the race, both runners fight in the arena: knockback only, no damage. Stand on your star to
  * fill your bar; a full bar wins (Missions.ts). A knock-off buys time, and steals from a rival who
- * was standing on their real spot.
+ * was standing on their real spot. The star hops every few seconds, every knock-off fills part of the
+ * attacker's bar, and hits build heat until someone flies: attacking always pays, camping does not.
  *
  *   KINETIC PULSE  Q or left click. 0.12 s charge, then a cone burst (5 m, 80°; anything
  *                  within 2.2 m is hit whatever the facing). 2.2 s cooldown, on the HUD. Near an edge one
@@ -35,7 +36,7 @@ import { ArenaBot, type ArenaSense } from './ArenaBot';
 import type { ArenaCourse } from './ArenaCourse';
 import { BREAK_WARNING, FIGHT_TIME, groundAt, rampAt, zoneAt, type ArenaZone, type ZoneId } from './ArenaLayout';
 import { HOWTO, HOWTO_DONE, HOWTO_LINES, howToMissions, howToStart, newHowTo, type HowToState } from './HowTo';
-import { BEACON, creditRingOut, dealMissions, missionCount, moveObjectives, onNode, stealProgress, tickMission, onStar, type MissionActor, type MissionEvent, type MissionKind, type MissionState, type MissionView } from './Missions';
+import { BEACON, creditRingOut, dealMissions, KNOCK_OFF, knockOffGain, missionCount, moveObjectives, onNode, stealProgress, tickMission, onStar, type MissionActor, type MissionEvent, type MissionKind, type MissionState, type MissionView } from './Missions';
 import { buildMissionMarkers, type MissionMarkers } from './MissionMarkers';
 
 /** What the fight needs from main.ts beyond the race host (all optional: headless hosts skip them). */
@@ -75,8 +76,8 @@ export const PULSE = { cooldown: 2.2, windup: 0.12, range: 5, cone: Math.cos(40 
 export const DASH_HIT = { maxAge: 0.35, radius: 1.6, height: 2.4, push: 15, lift: 3.5 };
 /** A slide at or above `speed`, or a ground dash, into the rival within `radius` is a tackle. */
 export const TACKLE = { speed: 9, radius: 2.8, height: 1.6, push: 20, lift: 3.5 };
-export const HIT = { stun: 0.45, dashLock: 0.75, hitstop: 0.07, contactCooldown: 0.5, heatGain: 1, heatDecay: 0.15, heatScale: 0.25, heatMax: 4 };
-/** Knockback multiplier at full heat (four hits in quick succession). */
+export const HIT = { stun: 0.45, dashLock: 0.75, hitstop: 0.07, contactCooldown: 0.5, heatGain: 1, heatDecay: 0.02, heatScale: 0.5, heatMax: 3 };
+/** Knockback multiplier at full heat (hits add up and barely fade until a knock-off, so every hit counts). */
 export const HEAT_MAX_SCALE = 1 + HIT.heatScale * HIT.heatMax;
 const RESPAWN = 2.0, INVULN = 1.2, SELF_DESTRUCT_WINDOW = 4;
 const INTRO = 1.6, COUNTDOWN = 3, SUDDEN_MAX = 45, CORE_DROP = 1.6, CORE_TOUCH = 1.3, RESULT_HOLD = 2.2;
@@ -430,6 +431,7 @@ function howToTick(fight: ArenaFight, h: HowToState, host: ArenaHost, dt: number
 function missionsTick(fight: ArenaFight, host: ArenaHost, dt: number): boolean {
   const M = fight.missions!, [p, r] = syncActors(fight, host), core = fight.course.layout.core;
   const mine: MissionEvent = tickMission(M[0], p, r, core, dt), theirs = tickMission(M[1], r, p, core, dt);
+  if (mine === 'hop') { cue(fight, 'gain'); fight.banner = 'YOUR STAR MOVED'; fight.bannerTime = 1.1; host.sound(660, .1, 'triangle', .07); host.sound(990, .22, 'triangle', .07); }
   if (mine === 'pickup') { cue(fight, 'gain'); host.sound(660, .12, 'triangle', .06); host.note('CORE PICKED UP // TAKE IT TO THE CENTRE'); }
   else if (mine === 'deliver') { cue(fight, 'gain'); host.sound(880, .2, 'triangle', .07); host.note('CORE DELIVERED // ' + missionCount(M[0])); }
   else if (mine === 'touch') { cue(fight, 'gain'); host.sound(740, .2, 'triangle', .07); host.note('THEY TOUCHED IT // ' + missionCount(M[0])); }
@@ -704,7 +706,9 @@ function missionKnockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1): string
   const me = syncActors(fight, host)[by], ring = creditRingOut(M[by], zone => inZone(fight, zone, f.hitX, f.hitZ) || (me.alive && inZone(fight, zone, me.x, me.z)));
   const stolen = f.hitOnStar ? stealProgress(M[who], M[by]) : 0;
   f.hitOnStar = false;
+  if (M[by].kind === 'beacon' && !fight.howTo) knockOffGain(M[by]);
   if (stolen > 0) { cue(fight, by === 0 ? 'gain' : 'loss'); host.sound(by === 0 ? 1175 : 196, .35, 'triangle', .08); return (by === 0 ? 'YOU STOLE ' : 'THEY STOLE ') + Math.round(stolen * 100) + '%'; }
+  if (M[by].kind === 'beacon') { cue(fight, by === 0 ? 'gain' : 'loss'); return (by === 0 ? 'YOU GET +' : 'THEY GET +') + Math.round(KNOCK_OFF.share * 100) + '%'; }
   if (ring && by === 0) { cue(fight, 'gain'); return 'RING OUT ' + missionCount(M[0]); }
   return '';
 }
@@ -825,7 +829,7 @@ export function arenaHud(fight: ArenaFight, out: GauntletHudText): GauntletHudTe
 
 function arenaResult(fight: ArenaFight): GauntletResult {
   const p = fight.player, r = fight.rival, M = fight.missions, L = fight.course.layout;
-  if (fight.howTo) return { title: 'YOU ARE READY.', time: Math.round(fight.howTo.total) + ' s', best: '', copy: 'Stand on your star to win. Bluff on the others. Knock the rival off theirs to steal.', splitsHtml: '' };
+  if (fight.howTo) return { title: 'YOU ARE READY.', time: Math.round(fight.howTo.total) + ' s', best: '', copy: 'Your star hops around: follow it. Every knock-off fills your bar too, so go and hit them.', splitsHtml: '' };
   const zone = (m: MissionState) => L.zones.find(z => z.id === m.nodes[m.real].zone)!.name;
   const row = (who: string, m: MissionState | null, f: Fighter) => m
     ? `<div class="trial-split"><span>${who} STAR WAS ON</span><b>${zone(m)}</b><small>${Math.floor(m.progress * 100 + 1e-6)}% FULL · BLUFFED ${Math.round(m.decoyTime)} S · STOLE ${Math.round(m.stolen * 100)}%</small></div>`

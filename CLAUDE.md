@@ -25,9 +25,10 @@ Product rules (plan §3, summarized):
 
 **Phase 3: Missions and bluffing** (Phase 2 approved 2026-12-21; first version of Phase 3 NOT approved
 2026-12-26: too much to read). One mission now: each fighter has three spots, one real. Only its owner sees
-the star on it. Standing on it fills your bar (22 s); a full bar wins. Fakes fill nothing but look and sound the
+the star on it. Standing on it fills your bar (30 s in all, and it hops to another spot every 3 s); a full bar wins. Fakes fill nothing but look and sound the
 same to the rival (`occupied` in ArenaFight.ts drives the flare and hum and must never depend on `real`; the
-checker compares them). Knocking the rival off their real spot steals up to 35%. Spots on a breaking zone move
+checker compares them). Every knock-off fills 45% of the attacker's bar; off a real spot it also
+steals up to 35%. Hits build heat. Attacking must always pay: the checker fails if standing on the star wins, or if guarding it beats attacking. Spots on a breaking zone move
 and the bar is kept; at 90 s the sudden-death core decides. High Ground, Ring Out, Courier and Puppet are
 switched off (`ACTIVE_KINDS` in Missions.ts), code kept: don't deal them. No overcharge.
 The fight HUD is deliberately tiny (goal line, bar, arrow, two cooldowns, short warnings): don't add text to it.

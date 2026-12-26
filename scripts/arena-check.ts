@@ -16,7 +16,8 @@
  *    off on their own.
  *  - star spots: dealt fairly, never impossible after any break; only the star mission is ever dealt; the
  *    bot acts the same whichever of the player's spots is real; the rival on a real spot and on a fake
- *    looks and sounds the same; only a knock-off from the real spot steals; most Normal fights end in
+ *    looks and sounds the same; every knock-off fills the bar but only one from the real spot steals; a
+ *    player who only stands on the star loses; most Normal fights end in
  *    40 to 70 s and under 10% reach sudden death; HOW TO PLAY takes under a minute.
  * Simulated, not a playtest.
  */
@@ -24,9 +25,10 @@ import * as THREE from 'three';
 import { buildArenaCourse } from '../src/game/arena/ArenaCourse';
 import { ArenaBot, FIGHT_PROFILES, type FightProfile } from '../src/game/arena/ArenaBot';
 import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaHost, missionView } from '../src/game/arena/ArenaFight';
-import { BEACON, dealMissions, MISSION_KINDS, moveObjectives, STEAL, type MissionKind, type MissionState } from '../src/game/arena/Missions';
+import { BEACON, dealMissions, KNOCK_OFF, MISSION_KINDS, moveObjectives, STEAL, type MissionKind, type MissionState } from '../src/game/arena/Missions';
 import { ARENA_DASH, ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
 import { RACE_LAYOUT } from '../src/game/race/RaceCourse';
+import { bodyHits } from '../src/game/MoveCollide';
 import { RacerBody, type BotDifficulty } from '../src/game/race/RaceBot';
 
 const EYE = 1.72, DT = 1 / 120;
@@ -57,8 +59,17 @@ function knockTravel(layout: ArenaLayout, x: number, z: number, top: number, dx:
 }
 
 /** A stand-in for a decent human player (a guess, not data): between Normal and Hard, a little slow to dodge. */
-export const DECENT: FightProfile = { reaction: 0.34, aim: 0.18, pulseRange: 4.6, pulseChance: 0.8, dodge: 0.25, dashAttack: 0.3, tackle: 0.3, recoverDash: 0.95, turnRate: 6.5, centreBias: 0.4, idle: 0, sloppy: 0.08, fake: 0.12, bluffTime: 1.2, interrupt: 0.5, hunt: 0.1 };
+export const DECENT: FightProfile = { reaction: 0.34, aim: 0.18, pulseRange: 4.6, pulseChance: 0.8, dodge: 0.25, dashAttack: 0.3, tackle: 0.3, recoverDash: 0.95, turnRate: 6.5, centreBias: 0.4, idle: 0, sloppy: 0.08, fake: 0.12, bluffTime: 1.2, interrupt: 1, hunt: 0.5 };
 
+/**
+ * Attacking must beat camping, at equal skill (sharp aim and reactions). CAMPER only stands on the star;
+ * GUARD does too but pulses whoever comes near (the strongest way to stand still: it won 87% against
+ * 66% for a player who attacked before knock-offs were made worth more); ATTACKER goes after the rival.
+ */
+const SHARP = { reaction: 0.2, aim: 0.1, pulseChance: 0.95, sloppy: 0, recoverDash: 1, turnRate: 9 };
+export const ATTACKER: FightProfile = { ...DECENT, ...SHARP };
+export const GUARD: FightProfile = { ...ATTACKER, interrupt: 0, hunt: 0, fake: 0, dashAttack: 0, tackle: 0, dodge: 0, camp: true };
+export const CAMPER: FightProfile = { ...GUARD, noPulse: true };
 /** The same player once they have learned the combo: dash in, pulse on arrival. */
 export const COMBO: FightProfile = { ...DECENT, combo: 0.6 };
 export const DASH_ONLY: FightProfile = { ...COMBO, noPulse: true };
@@ -93,14 +104,14 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
     const course = buildArenaCourse();
     const colliders = [...course.boxes], ramps = [...course.ramps];
     const me = new ArenaBot(course.layout, 'normal', colliders, ramps, seed + 99, playerProfile);
-    const selfDestructs = [0, 0];
+    const selfDestructs = [0, 0], hits = [0, 0]; let firstHit = Infinity;
     const host: ArenaHost = {
       get position() { return me.body.position; }, get velocity() { return me.body.velocity; },
       scene: new THREE.Scene(), world: new THREE.Group(), colliders, ramps, renderer: null as never,
       isVR: () => false, getYaw: () => me.body.yaw, isGrounded: () => me.body.grounded, hasStartInput: () => true,
       placePlayer(p, yaw) { me.place(p.x, p.y - EYE, p.z, yaw); },
-      launch(vx, vy, vz) { const b = me.body; b.velocity.set(vx, vy, vz); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false; },
-      note: t => { if (t.startsWith('SELF-DESTRUCT')) selfDestructs[0]++; if (t.startsWith('RIVAL SELF-DESTRUCTS')) selfDestructs[1]++; },
+      launch(vx, vy, vz) { hits[1]++; const b = me.body; b.velocity.set(vx, vy, vz); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false; },
+      note: t => { if (t.includes('// RIVAL HIT')) hits[0]++; if (t.startsWith('SELF-DESTRUCT')) selfDestructs[0]++; if (t.startsWith('RIVAL SELF-DESTRUCTS')) selfDestructs[1]++; },
       sound: () => {}, showResult: () => {},
       pulsePressed: () => { const w = me.wantPulse; me.wantPulse = false; return w; },
       isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), stun: (t, lock) => { me.stun = Math.max(me.stun, t); if (lock) me.body.dashLock = Math.max(me.body.dashLock, lock); },
@@ -115,9 +126,10 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
         me.update(DT, sense);
       }
       updateArenaFight(f, host, DT);
+      if (hits[1] && firstHit === Infinity) firstHit = f.time;
       ticks++;
     }
-    return { kinds, time: f.time, sudden: f.sudden > 0, progress: f.missions!.map(m => m.progress), stolen: f.missions!.map(m => m.stolen), decoy: f.missions!.map(m => m.decoyTime), done: f.state === 'done', winner: f.winner, reason: f.winReason, score: [f.player.score, f.rival.score], falls: [f.player.falls, f.rival.falls], selfDestructs };
+    return { hits, kinds, time: f.time, sudden: f.sudden > 0, progress: f.missions!.map(m => m.progress), stolen: f.missions!.map(m => m.stolen), decoy: f.missions!.map(m => m.decoyTime), done: f.state === 'done', winner: f.winner, reason: f.winReason, firstHit, score: [f.player.score, f.rival.score], falls: [f.player.falls, f.rival.falls], selfDestructs };
   } finally { Math.random = realRandom; }
 }
 
@@ -163,7 +175,7 @@ function spotChecks(fail: (m: string) => void): void {
   });
   const onReal = steal(1), onFake = steal(0);
   console.log(`  knocked off the real spot at 80%: you gain ${(onReal.got * 100).toFixed(0)}%, they keep ${(onReal.left * 100).toFixed(0)}% · off a fake: you gain ${(onFake.got * 100).toFixed(0)}%`);
-  if (!onReal.off || !onFake.off || Math.abs(onReal.got - STEAL.share) > 0.02 || onFake.got > 0) fail('stealing must work from the real spot only');
+  if (!onReal.off || !onFake.off || Math.abs(onReal.got - STEAL.share - KNOCK_OFF.share) > 0.02 || Math.abs(onFake.got - KNOCK_OFF.share) > 1e-6) fail('a knock-off must fill the bar, and steal from the real spot only');
 
   // HOW TO PLAY, walked by the stand-in player.
   const times = Array.from({ length: 10 }, (_, k) => seeded(100 + k * 77, () => {
@@ -225,15 +237,17 @@ export function runArenaCheck(quick = false): boolean {
       const b = new RacerBody([...course.boxes], [...course.ramps], []);
       const x = ax ? startS : latMid, z = ax ? latMid : startS;
       b.place(x, startTop + 1.7, z, ax ? (d > 0 ? -Math.PI / 2 : Math.PI / 2) : (d > 0 ? Math.PI : 0));
-      let airborne = 0, reached = false;
+      let airborne = 0, reached = false, embedded = 0;
       for (let i = 0; i < 120 * 6 && !reached; i++) {
         b.step({ ...NONE, forward: true });
         const s = ax ? b.position.x : b.position.z;
         const onRamp = (s - r.sA) * (s - r.sB) <= 0;
         if (onRamp && !b.grounded) airborne++;
+        // Inside a deck's lip: the player controller would push them back out and stop them dead there.
+        if (bodyHits(course.boxes, b.position.x, b.position.y, b.position.z, false)) embedded++;
         if ((s - endS) * d >= 0) reached = true;
       }
-      return { reached, airborne };
+      return { reached, airborne, embedded };
     };
     const up = run(fromEdge - dir * 8, from.top, dir, toEdge + dir * 2);
     const down = run(toEdge + dir * 6, to.top, -dir, fromEdge - dir * 2);
@@ -241,6 +255,7 @@ export function runArenaCheck(quick = false): boolean {
     if (!joins) fail(`${r.id} does not join its decks`);
     if (grade > RAMP_MAX_GRADE) fail(`${r.id} grade ${grade.toFixed(2)} over ${RAMP_MAX_GRADE}`);
     if (!up.reached || up.airborne > 0) fail(`${r.id}: a sprinting runner leaves the ramp on the climb`);
+    if (up.embedded || down.embedded) fail(`${r.id}: a runner ends up inside the deck's lip (${up.embedded} ticks up, ${down.embedded} down): the player stops dead there`);
     if (!down.reached) fail(`${r.id}: the descent does not reach the lower deck`);
   }
 
@@ -374,7 +389,7 @@ export function runArenaCheck(quick = false): boolean {
     const wins = n(f => f.winner === 'rival'), losses = n(f => f.winner === 'player'), kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);
     const sd = fights.reduce((a, f) => a + f.selfDestructs[1], 0), sdMe = fights.reduce((a, f) => a + f.selfDestructs[0], 0), sudden = n(f => f.sudden), times = fights.map(f => f.time).sort((a, b) => a - b), mid = n(f => f.time >= 40 && f.time <= 70);
     const rate = (wins + (N - wins - losses) / 2) / N;
-    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (${(rate * 100).toFixed(0)}%) · length median ${times[N >> 1].toFixed(0)} s, 40-70 s ${pct(mid, N)}, shorter ${pct(n(f => f.time < 40), N)}, longer ${pct(n(f => f.time > 70), N)} · sudden death ${pct(sudden, N)} · knock-offs per fight ${(kos / N).toFixed(1)} · fights with a steal ${pct(n(f => f.stolen[0] + f.stolen[1] > 0), N)} · self-destructs rival ${sd}, player side ${sdMe}`);
+    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (${(rate * 100).toFixed(0)}%) · length median ${times[N >> 1].toFixed(0)} s, 40-70 s ${pct(mid, N)}, shorter ${pct(n(f => f.time < 40), N)}, longer ${pct(n(f => f.time > 70), N)} · sudden death ${pct(sudden, N)} · knock-offs per fight ${(kos / N).toFixed(1)}, hits ${(fights.reduce((a, f) => a + f.hits[0] + f.hits[1], 0) / N).toFixed(1)} · fights with a steal ${pct(n(f => f.stolen[0] + f.stolen[1] > 0), N)} · self-destructs rival ${sd}, player side ${sdMe}`);
     if (fights.some(f => !f.done)) fail(`a ${d} fight did not end`);
     if (fights.some(f => f.kinds.some(k => k !== 'beacon'))) fail('a switched-off mission was dealt');
     if (kos === 0) fail(`no knock-offs in ${d} fights`);
@@ -382,6 +397,13 @@ export function runArenaCheck(quick = false): boolean {
     if (sudden / N >= 0.1) fail(`${pct(sudden, N)} of ${d} fights reach sudden death (want under 10%)`);
     if (d === 'normal' && mid / N < 0.5) fail(`only ${pct(mid, N)} of Normal fights end between 40 and 70 s (want half or more)`);
     if (rate < target[d][0] || rate > target[d][1]) fail(`${d} win rate against DECENT ${(rate * 100).toFixed(0)}% is outside ${target[d][0] * 100}-${target[d][1] * 100}%`);
+  }
+  {
+    const N = E, won = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) if (simFight('normal', (11 + i * 12) * 7919, who).winner === 'player') w++; return w / N; };
+    const camp = won(CAMPER), guard = won(GUARD), attack = won(ATTACKER), p = (v: number) => (v * 100).toFixed(0) + '%';
+    console.log(`    equal skill against normal: standing on the star wins ${p(camp)}, standing and pulsing back ${p(guard)}, attacking ${p(attack)}`);
+    if (camp > 0.2) fail(`standing on the star without fighting wins ${p(camp)} (want 20% or less)`);
+    if (attack < guard + 0.05) fail(`attacking (${p(attack)}) must win more than guarding the star (${p(guard)})`);
   }
   for (const d of ['normal', 'hard'] as BotDifficulty[]) {
     const N = E >> 1, rate = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) { const f = simFight(d, (11 + i * 12) * 7919, who); w += f.winner === 'player' ? 1 : f.winner === 'draw' ? 0.5 : 0; } return (w / N * 100).toFixed(0) + '%'; };

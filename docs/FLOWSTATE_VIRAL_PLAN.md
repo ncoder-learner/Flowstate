@@ -98,7 +98,12 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 - Shows who stole progress, knock-offs, and the winning moment. Then the next round or a rematch.
 
 ### Mission numbers
-- The star fills in 22 s of standing on it. A steal takes up to 35% of a bar, from the real spot only.
+- Attacking must always pay (Neal, 2026-12-26: "you kinda just stand there, almost no reason to attack"):
+  - The star fills in 30 s in total, but **hops** to another of your spots after every 3 s on it.
+  - **Every knock-off by a hit fills 45% of your bar**; off their real spot it also steals up to 35% of theirs.
+  - Hits build heat that barely fades until a knock-off, so each one launches further.
+  - Spots sit near outer edges. The rival hunts you. It dashes to close the gap and keeps chasing when your star hops.
+  - At equal skill attacking must win more than guarding the star (`check:gauntlet` compares them).
 - When a zone breaks, its spots move to a surviving zone and the bar is kept.
 - No overcharge. Target: most fights end in 40 to 70 s and under 10% reach sudden death.
 - **Switched off, code kept** (owner decision, 2026-12-26: too much to read and learn at once): High Ground,
@@ -155,3 +160,6 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 - Knockback fights only, no guns.
 - Phase 3 playtest (2026-12-26): five missions on a card was too much. "I was assigned something, had no time to
   read it, and never knew what to do." One goal, one line, always on screen, and as little other text as possible.
+- Phase 3 second playtest (2026-12-26): the goal is clear now, but "you kinda just stand there", "almost no reason to
+  attack", and the rival "doesn't really attack you". Standing still must never be the best plan, and the rival must come
+  after the player.

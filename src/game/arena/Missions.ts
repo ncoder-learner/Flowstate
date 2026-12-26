@@ -6,6 +6,9 @@
  * Standing on the real spot fills the owner's bar; a full bar wins. A fake fills nothing, but looks
  * and sounds the same to the rival (see `occupied` in ArenaFight.ts: it never looks at `real`).
  *
+ * HOPPING: after STAR_HOP s on the star it hops to another of your spots (the rival sees nothing move),
+ * so nobody wins by standing still.
+ * KNOCK-OFFS: every knock-off by a hit fills KNOCK_OFF of your bar.
  * STEALING: knock the rival off while they stand on their real spot and up to STEAL.share of a bar
  * moves from theirs to yours (never more than they have).
  * MOVING: when a zone breaks, its spots move to a surviving zone and the bar is kept; the CORE never
@@ -38,8 +41,10 @@ export const NODE_RADIUS = 2.2;
 export const WORK_RADIUS = 4.5;
 /** Share of a whole bar stolen by knocking the rival off their real spot. */
 export const STEAL = { share: 0.35 };
-/** Seconds on the star for a full bar. */
-export const BEACON = { seconds: 22 };
+/** Share of a bar gained by any knock-off. */
+export const KNOCK_OFF = { share: 0.45 };
+/** Seconds on the star for a full bar, and before the star hops to another of the owner's spots. */
+export const BEACON = { seconds: 30, hop: 3 };
 export const HIGH = { seconds: 24, radius: 3 };
 export const RINGOUT = { count: 3 };
 export const COURIER = { count: 2, pickup: 2.5, deliver: 0.6, radius: 2.2 };
@@ -50,6 +55,8 @@ export interface MissionState {
   kind: MissionKind;
   /** Which of `nodes` is real. */
   real: number;
+  /** Which way round the three spots the star hops (drawn at the deal). */
+  turn: 1 | 2;
   nodes: ObjectiveNode[];
   /** 0..1 of the whole mission. */
   progress: number;
@@ -63,7 +70,7 @@ export interface MissionState {
 /** What a fighter's own brain may know: its own mission, and where the opponent's three nodes are. */
 export interface MissionView { readonly mine: MissionState; readonly theirNodes: readonly ObjectiveNode[] }
 export interface MissionActor { x: number; y: number; z: number; alive: boolean }
-export type MissionEvent = 'pickup' | 'deliver' | 'touch' | 'complete' | '';
+export type MissionEvent = 'hop' | 'pickup' | 'deliver' | 'touch' | 'complete' | '';
 
 type Slot = { zone: ZoneId; x: number; z: number };
 /** An objective place, from the player's side; `mirror` gives the rival's. */
@@ -74,12 +81,13 @@ const CORE_SLOTS = [5.5, -5.5, 0];
 function slotFor(L: ArenaLayout, place: Place, owner: 0 | 1, n = 0): Slot {
   const Z = (id: ZoneId) => L.zones.find(z => z.id === id)!, side = owner === 0 ? -1 : 1;
   const cx = (z: ArenaZone) => (z.x0 + z.x1) / 2, cz = (z: ArenaZone) => (z.z0 + z.z1) / 2;
-  if (place === 'landing') { const z = Z('landing'); return { zone: 'landing', x: cx(z) + 3, z: side * 10 }; }
+  if (place === 'landing') { const z = Z('landing'); return { zone: 'landing', x: cx(z) + 3, z: side * 27 }; }
   if (place === 'core') { const z = Z('core'); return { zone: 'core', x: cx(z) + CORE_SLOTS[n % 3], z: side * 4.6 }; }
   if (place === 'spire') { const z = Z('spire'); return { zone: 'spire', x: cx(z) - 1, z: side * 3.4 }; }
   // Home is the terrace the owner starts on; away is the other one. Two owners never share a spot.
   const id: ZoneId = (place === 'home') === (owner === 0) ? 'south' : 'north', z = Z(id);
-  return { zone: id, x: cx(z) + (place === 'home' ? -6 : 6), z: cz(z) };
+  // Near the outer edge, like every spot: a hit there is a real threat.
+  return { zone: id, x: cx(z) + (place === 'home' ? -6 : 6), z: id === 'south' ? z.z0 + 3 : z.z1 - 3 };
 }
 
 /** Deal both missions. Both fighters get the same three places (mirrored); the kinds and the real one are drawn apart. */
@@ -96,7 +104,7 @@ export function dealMissions(L: ArenaLayout, rand: () => number, force: { player
     const ringPlace: Place = places.includes('core') ? 'core' : places.includes('landing') ? 'landing' : 'spire';
     const fits = places.map((p, i) => ({ p, i })).filter(({ p }) => kind === 'high' ? p === 'core' || p === 'spire' : kind === 'courier' ? p !== 'core' : kind === 'ringout' ? p === ringPlace : true);
     const nodes = places.map((p, index): ObjectiveNode => { const s = slotFor(L, p, owner); return { owner, index, ...s, top: L.zones.find(z => z.id === s.zone)!.top }; });
-    return { kind, real: pick(fits).i, nodes, progress: 0, carrying: false, hold: 0, touching: false, rearm: 0, stolen: 0, lost: 0, realTime: 0, decoyTime: 0 };
+    return { kind, real: pick(fits).i, turn: rand() < 0.5 ? 1 : 2, nodes, progress: 0, carrying: false, hold: 0, touching: false, rearm: 0, stolen: 0, lost: 0, realTime: 0, decoyTime: 0 };
   };
   return [make(0, force.player), make(1, force.rival)];
 }
@@ -138,7 +146,14 @@ export function tickMission(m: MissionState, me: MissionActor, them: MissionActo
   const node = m.nodes[m.real];
   for (const n of m.nodes) if (onNode(n, me)) { if (n === node) m.realTime += dt; else m.decoyTime += dt; }
   switch (m.kind) {
-    case 'beacon': return onNode(node, me) ? gain(m, dt / BEACON.seconds) : '';
+    case 'beacon': {
+      if (!onNode(node, me)) return '';
+      if (gain(m, dt / BEACON.seconds)) return 'complete';
+      m.hold += dt;
+      if (m.hold < BEACON.hop) return '';
+      m.hold = 0; m.real = (m.real + m.turn) % 3;
+      return 'hop';
+    }
     case 'high': return onNode(node, me, HIGH.radius) ? gain(m, dt / HIGH.seconds) : '';
     case 'courier': {
       if (!me.alive) { m.carrying = false; m.hold = 0; return ''; }
@@ -167,6 +182,8 @@ export function creditRingOut(m: MissionState, inZone: (zone: ZoneId) => boolean
   gain(m, 1 / RINGOUT.count);
   return true;
 }
+/** A knock-off by a hit fills part of the attacker's bar. */
+export function knockOffGain(m: MissionState): void { gain(m, KNOCK_OFF.share); }
 /** Move progress from the fighter knocked off at an objective to the one who did it. Returns the share moved. */
 export function stealProgress(from: MissionState, to: MissionState): number {
   const share = Math.min(STEAL.share, from.progress);

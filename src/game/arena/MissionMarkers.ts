@@ -38,7 +38,7 @@ const STAR = {
   beam: Object.assign(front(0xffe07a, 0.42), { toneMapped: false }),
   disc: add(0xffc83d, 0.2), discHot: add(0xffc83d, 0.6),
 };
-const BEAM = { fake: 6, rival: 4, star: 22 }, STAR_HEIGHT = 5, STAR_SIZE = 1.5, STAR_ON_SCREEN = 0.055, MOVE_TIME = 0.9;
+const BEAM = { fake: 6, rival: 4, star: 22 }, STAR_HEIGHT = 5, STAR_SIZE = 1.5, STAR_ON_SCREEN = 0.055, MOVE_TIME = 0.9, HOP_TIME = 0.45;
 
 export interface MissionMarkers {
   /** A spot moved: its marker flies over. */
@@ -53,45 +53,42 @@ export interface MissionMarkers {
 
 export function buildMissionMarkers(scene: THREE.Object3D, missions: readonly MissionState[]): MissionMarkers {
   const root = new THREE.Group(); root.name = 'MISSION_MARKERS'; root.visible = false; scene.add(root);
+  const flat = (g: THREE.Group, geo: THREE.BufferGeometry, mt: THREE.Material, y: number) => { const o = new THREE.Mesh(geo, mt); o.rotation.x = -Math.PI / 2; o.position.y = y; g.add(o); return o; };
   const items = missions.flatMap((m, owner) => m.nodes.map((node, i) => {
-    const g = new THREE.Group(), mat = MAT[owner], mine = owner === 0 && i === m.real;
-    const flat = (geo: THREE.BufferGeometry, mt: THREE.Material, y: number) => { const o = new THREE.Mesh(geo, mt); o.rotation.x = -Math.PI / 2; o.position.y = y; g.add(o); return o; };
-    flat(GEO.ring[owner], mine ? STAR.floor : mat.ring, 0.07);
-    const disc = flat(GEO.disc[owner], mine ? STAR.disc : mat.disc, 0.06), height = mine ? BEAM.star : owner ? BEAM.rival : BEAM.fake;
-    const beam = new THREE.Mesh(GEO.beam, mine ? STAR.beam : mat.beam);
-    beam.scale.set(mine ? 1.9 : owner ? 0.7 : 1, height, mine ? 1.9 : owner ? 0.7 : 1); beam.position.y = height / 2; g.add(beam);
-    let star: THREE.Group | null = null;
-    if (mine) {
-      flat(GEO.star, STAR.floor, 0.1).scale.setScalar(1.55);
-      star = new THREE.Group();
-      const glow = new THREE.Mesh(GEO.star, STAR.glow); glow.scale.setScalar(1.5); glow.renderOrder = 20; star.add(glow);
-      const body = new THREE.Mesh(GEO.star, STAR.body); body.renderOrder = 21; star.add(body);
-      star.position.y = STAR_HEIGHT; g.add(star);
-    }
+    const g = new THREE.Group(), mat = MAT[owner], height = owner ? BEAM.rival : BEAM.fake, wide = owner ? 0.7 : 1;
+    flat(g, GEO.ring[owner], mat.ring, 0.07);
+    const disc = flat(g, GEO.disc[owner], mat.disc, 0.06), beam = new THREE.Mesh(GEO.beam, mat.beam);
+    beam.scale.set(wide, height, wide); beam.position.y = height / 2; g.add(beam);
     g.position.set(node.x, node.top, node.z); root.add(g);
-    return { node, g, star, disc, beam, mat, mine, slot: owner * 3 + i, from: new THREE.Vector3(), t: 1 };
+    return { node, g, disc, beam, mat, slot: owner * 3 + i, from: new THREE.Vector3(), t: 1 };
   }));
-  let clock = 0;
+  // The player's star, over whichever of their spots is real: it hops by itself. (The rival's hop shows nothing.)
+  const mine = missions[0], holder = new THREE.Group(), star = new THREE.Group(); root.add(holder);
+  flat(holder, GEO.ring[0], STAR.floor, 0.09); flat(holder, GEO.star, STAR.floor, 0.1).scale.setScalar(1.55);
+  const beam = new THREE.Mesh(GEO.beam, STAR.beam); beam.scale.set(1.9, BEAM.star, 1.9); beam.position.y = BEAM.star / 2; holder.add(beam);
+  const glow = new THREE.Mesh(GEO.star, STAR.glow); glow.scale.setScalar(1.5); glow.renderOrder = 20; star.add(glow);
+  const body = new THREE.Mesh(GEO.star, STAR.body); body.renderOrder = 21; star.add(body);
+  star.position.y = STAR_HEIGHT; holder.add(star);
+  let at = mine.real, hop = 1, clock = 0;
+  const hopFrom = new THREE.Vector3();
+  const glide = (out: THREE.Vector3, f: THREE.Vector3, x: number, y: number, z: number, t: number) => { const k = t * t * (3 - 2 * t); out.set(f.x + (x - f.x) * k, f.y + (y - f.y) * k + Math.sin(Math.PI * k) * 6, f.z + (z - f.z) * k); };
   return {
     moved(n) { for (const it of items) if (it.node === n) { it.from.copy(it.g.position); it.t = 0; } },
     update(dt, viewer, occupied) {
       clock += dt;
       for (const it of items) {
-        if (it.t < 1) {
-          it.t = Math.min(1, it.t + dt / MOVE_TIME);
-          const k = it.t * it.t * (3 - 2 * it.t), f = it.from, n = it.node;
-          it.g.position.set(f.x + (n.x - f.x) * k, f.y + (n.top - f.y) * k + Math.sin(Math.PI * k) * 6, f.z + (n.z - f.z) * k);
-        }
-        const hot = occupied[it.slot];
-        const discs = it.mine ? STAR : it.mat;
+        if (it.t < 1) { it.t = Math.min(1, it.t + dt / MOVE_TIME); glide(it.g.position, it.from, it.node.x, it.node.top, it.node.z, it.t); }
+        const hot = occupied[it.slot], gold = it.slot === mine.real, discs = gold ? STAR : it.mat;
         it.disc.material = hot ? discs.discHot : discs.disc;
-        if (!it.mine) it.beam.material = hot ? it.mat.beamHot : it.mat.beam;
-        if (it.star) {
-          const p = it.g.position, dx = viewer.x - p.x, dz = viewer.z - p.z, d = Math.hypot(dx, dz);
-          it.star.rotation.y = Math.atan2(dx, dz);
-          it.star.scale.setScalar(Math.max(STAR_SIZE, d * STAR_ON_SCREEN) * (1 + 0.07 * Math.sin(clock * 4)));
-        }
+        it.beam.material = hot ? it.mat.beamHot : it.mat.beam;
+        it.beam.visible = !gold;
       }
+      if (mine.real !== at) { at = mine.real; hop = 0; hopFrom.copy(holder.position); }
+      const p = items[at].g.position;
+      if (hop < 1) { hop = Math.min(1, hop + dt / HOP_TIME); glide(holder.position, hopFrom, p.x, p.y, p.z, hop); } else holder.position.copy(p);
+      const h = holder.position, dx = viewer.x - h.x, dz = viewer.z - h.z;
+      star.rotation.y = Math.atan2(dx, dz);
+      star.scale.setScalar(Math.max(STAR_SIZE, Math.hypot(dx, dz) * STAR_ON_SCREEN) * (1 + 0.07 * Math.sin(clock * 4)));
     },
     show(owner, index, on) { items[owner * 3 + index].g.visible = on; },
     setVisible(on) { root.visible = on; },

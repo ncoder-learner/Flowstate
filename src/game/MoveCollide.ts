@@ -87,7 +87,8 @@ function axisStep(boxes: readonly THREE.Box3[], p: THREE.Vector3, v: THREE.Vecto
   const onGround = st.grounded || st.coyote > 0;
   const rise = hitTop(boxes, nx, p.y, nz, low) - (p.y - BODY.eye);
   if (rise > 0 && rise <= (onGround ? BODY.stepGround : BODY.stepAir)) {
-    const ny = p.y + rise + 1e-4;
+    // Exactly onto the lip: any higher and the deck does not count as support (1e-6), so a ramp's surface pulls the runner back into it.
+    const ny = p.y + rise + 1e-7;
     if (!bodyHits(boxes, nx, ny, nz, low) && !bodyHits(boxes, p.x, ny, p.z, low)) {
       p.x = nx; p.z = nz; p.y = ny; out.stepped = true;
       if (!onGround) { out.airStep = true; if (v.y > 0) v.y = 0; }
