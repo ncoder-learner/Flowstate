@@ -377,6 +377,7 @@ body[data-speed-stage="3"] .speed-stage{color:#e17430}
 body[data-speed-stage="4"] .speed-stage{color:#d9d0ff;text-shadow:0 0 12px rgba(182,164,255,.9);animation:fs-stage-pulse .5s ease-in-out infinite alternate}
 @keyframes fs-stage-pulse{from{opacity:.75}to{opacity:1}}
 .speed-vignette,.perfect-flash{position:fixed;inset:0;pointer-events:none;opacity:0}
+.heat-vignette{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .3s ease;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(225,116,48,.28) 84%,rgba(225,116,48,.6) 100%)}
 .speed-vignette{transition:opacity .35s ease;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 52%,rgba(63,208,242,.16) 82%,rgba(63,208,242,.34) 100%)}
 .speed-vignette::after{content:"";position:absolute;inset:0;opacity:0;transition:opacity .35s ease;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 48%,rgba(157,134,255,.22) 80%,rgba(182,164,255,.45) 100%)}
 body[data-speed-stage="2"] .hud.active .speed-vignette{opacity:.35}
@@ -447,9 +448,14 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .fight-bar i{display:block;height:100%;background:linear-gradient(90deg,#ffc83d,#fff3b0);transform:scaleX(0);transform-origin:left;transition:transform .12s linear}
 .fight-row span{font-size:30px;line-height:1;color:#ffe37a;text-shadow:0 0 12px rgba(255,211,90,.8)}
 .fight-row em{min-width:84px;font-style:normal;font-size:28px;font-weight:800;text-align:left;color:#ffe37a}
+.fight-rival{display:flex;align-items:center;gap:10px;margin-top:8px}
+.fight-rival.hidden{display:none}
+.fight-rival b{font-size:19px;line-height:1;font-weight:900;letter-spacing:.06em;color:#ff7d9d}
+.fight-rival .fight-bar{height:11px}
+.fight-rival .fight-bar i{background:#ff3d6e;transition:transform .45s ease-out}
 .fight-panel[data-cue=gain]{box-shadow:0 0 30px rgba(255,227,122,.8)}
 .fight-panel[data-cue=loss]{border-color:#ff3d6e;box-shadow:0 0 34px rgba(255,61,110,.9)}
-.fight-alarm{position:absolute;top:138px;left:50%;transform:translateX(-50%);padding:9px 24px;border-radius:9px;background:#ff3d6e;color:#fff;white-space:nowrap;font:900 31px/1.05 'Barlow Condensed',sans-serif;letter-spacing:.06em;box-shadow:0 0 34px rgba(255,61,110,.75);pointer-events:none;animation:fightalarm .5s ease-in-out infinite alternate}
+.fight-alarm{position:absolute;top:166px;left:50%;transform:translateX(-50%);padding:9px 24px;border-radius:9px;background:#ff3d6e;color:#fff;white-space:nowrap;font:900 31px/1.05 'Barlow Condensed',sans-serif;letter-spacing:.06em;box-shadow:0 0 34px rgba(255,61,110,.75);pointer-events:none;animation:fightalarm .5s ease-in-out infinite alternate}
 @keyframes fightalarm{to{background:#b3153f}}
 .hud.fight .race-goal{text-shadow:0 0 22px rgba(255,200,61,.5),0 4px 16px #000}
 .arena-dash kbd{padding:2px 7px;border:1px solid rgba(255,255,255,.5);border-radius:4px;font:800 15px/1 'Barlow Condensed',sans-serif;color:#fff}

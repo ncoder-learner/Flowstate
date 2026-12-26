@@ -163,3 +163,6 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 - Phase 3 second playtest (2026-12-26): the goal is clear now, but "you kinda just stand there", "almost no reason to
   attack", and the rival "doesn't really attack you". Standing still must never be the best plan, and the rival must come
   after the player.
+- Third playtest (2026-12-26): "much better but still a little bland", Normal too weak, and no way to tell if the rival
+  is getting anywhere. The rival's bar is now on the HUD (updated when it leaves a spot, so fakes still work), heat is
+  visible on both fighters, and hits in a row land harder.

@@ -72,8 +72,8 @@ export interface FightProfile {
 }
 export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
   easy: { reaction: 0.42, aim: 0.32, pulseRange: 4, pulseChance: 0.6, dodge: 0, dashAttack: 0.4, tackle: 0.4, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35, fake: 0.2, bluffTime: 3, interrupt: 0.6, hunt: 0.5, rush: 0.35, chase: 3 },
-  normal: { reaction: 0.34, aim: 0.3, pulseRange: 4.7, pulseChance: 0.72, dodge: 0.4, dashAttack: 0.7, tackle: 0.5, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.22, fake: 0.15, bluffTime: 2, interrupt: 1.3, hunt: 0.9, rush: 0.5, chase: 4 },
-  hard: { reaction: 0.29, aim: 0.18, pulseRange: 4.8, pulseChance: 0.85, dodge: 0.35, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0, fake: 0.12, bluffTime: 1.2, interrupt: 1.3, hunt: 0.9, rush: 0.5, chase: 4 },
+  normal: { reaction: 0.34, aim: 0.22, pulseRange: 4.7, pulseChance: 0.8, dodge: 0.4, dashAttack: 0.7, tackle: 0.5, recoverDash: 1, turnRate: 7, centreBias: 0.3, idle: 0, sloppy: 0.08, fake: 0.15, bluffTime: 2, interrupt: 1.3, hunt: 0.9, rush: 0.5, chase: 4 },
+  hard: { reaction: 0.27, aim: 0.15, pulseRange: 4.8, pulseChance: 0.85, dodge: 0.35, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0, fake: 0.12, bluffTime: 1.2, interrupt: 1.3, hunt: 0.9, rush: 0.5, chase: 4 },
 };
 
 /** What the bot sees each tick (filled by the fight, one reused object). */

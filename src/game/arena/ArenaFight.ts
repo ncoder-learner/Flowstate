@@ -141,6 +141,15 @@ export interface ArenaFight {
   occupied: boolean[]; spotTick: number;
   /** The rival's bar is past ALMOST_DONE. */
   alarm: boolean;
+  /**
+   * The rival's bar as the player is shown it: it catches up when the rival steps off a spot, and at any
+   * knock-off, never while they stand there (a bar climbing live would tell a real spot from a fake).
+   */
+  rivalShown: number;
+  /** The burst where a hit landed. */
+  burst: { ring: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number; size: number };
+  /** The rival's outline: the more hits they carry, the thicker and hotter, and the further the next one throws them. */
+  heatGlow: THREE.Mesh; heatMat: THREE.MeshBasicMaterial;
   /** This fight waits for a key first. */
   waits: boolean;
   howTo: HowToState | null;
@@ -148,7 +157,8 @@ export interface ArenaFight {
 }
 
 const ringGeometry = new THREE.TorusGeometry(1, 0.08, 6, 40);
-const ARC_POINTS = 40;
+const HOT = new THREE.Color(0xffe0a0);
+const ARC_POINTS = 40, BURST_TIME = 0.32;
 const fwd = new THREE.Vector3(), dir = new THREE.Vector3();
 
 export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty: BotDifficulty, rivalMesh: THREE.Group, rivalBody: THREE.Mesh, raceLine: string, raceDetail: string, options: ArenaOptions = {}): ArenaFight {
@@ -172,7 +182,16 @@ export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty
     disposables.push(geometry, mat);
     return { line, mat, positions, t: 9 };
   };
+  const burstMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const burstRing = new THREE.Mesh(ringGeometry, burstMat);
+  burstRing.visible = false; host.scene.add(burstRing);
+  // An outline: the body's own shape, a little bigger, drawn inside out.
+  const heatMat = new THREE.MeshBasicMaterial({ color: 0xe17430, side: THREE.BackSide });
+  const heatGlow = new THREE.Mesh(rivalBody.geometry, heatMat);
+  heatGlow.visible = false; rivalBody.add(heatGlow);
+  disposables.push(burstMat, heatMat);
   const fight: ArenaFight = {
+    rivalShown: 0, burst: { ring: burstRing, mat: burstMat, t: BURST_TIME, size: 1 }, heatGlow, heatMat,
     course, bot, difficulty, state: 'intro', clock: 0, time: 0, sudden: 0,
     player: fighter(), rival: fighter(),
     broken: new Set(), warn: new Set(), botColliders, botRamps,
@@ -220,6 +239,7 @@ export function disposeArenaFight(fight: ArenaFight, host: ArenaHost): void {
   fight.markers?.dispose();
   for (const p of fight.pulseFx) host.scene.remove(p.ring);
   for (const a of fight.arcFx) host.scene.remove(a.line);
+  host.scene.remove(fight.burst.ring); fight.rivalBody.remove(fight.heatGlow);
   for (const d of fight.disposables) d.dispose();
 }
 
@@ -440,6 +460,7 @@ function missionsTick(fight: ArenaFight, host: ArenaHost, dt: number): boolean {
   const alarm = M[1].progress > ALMOST_DONE;
   if (alarm && !fight.alarm) { host.sound(880, .16, 'square', .06); host.sound(660, .34, 'square', .06); }
   fight.alarm = alarm;
+  if (alarm || !(fight.occupied[3] || fight.occupied[4] || fight.occupied[5])) fight.rivalShown = M[1].progress;
   return (fight.state as string) === 'done';
 }
 
@@ -629,7 +650,7 @@ function applyHit(fight: ArenaFight, host: ArenaHost, victim: 0 | 1, direction: 
   const f = victim === 0 ? fight.player : fight.rival;
   if (!f.alive) return;
   if (f.invuln > 0) { host.sound(1200, .05, 'sine', .03); return; }
-  const scale = 1 + HIT.heatScale * f.heat;
+  const scale = 1 + HIT.heatScale * f.heat, streak = f.heat;
   f.heat = Math.min(HIT.heatMax, f.heat + HIT.heatGain);
   const clock = fight.time + fight.sudden, attacker = victim === 0 ? fight.bot.body.position : host.position;
   f.hitX = attacker.x; f.hitZ = attacker.z;
@@ -651,9 +672,15 @@ function applyHit(fight: ArenaFight, host: ArenaHost, victim: 0 | 1, direction: 
     host.shake?.(0.45 + 0.15 * f.heat);
     host.note(kind + ' // RIVAL HIT' + (f.heat > 1.5 ? ' · HEAT ' + Math.round(scale * 100) + '%' : ''));
   }
-  host.hitstop?.(HIT.hitstop);
-  host.sound(55, .32, 'sine', .16); host.sound(130, .14, 'square', .08); host.sound(900, .05, 'triangle', .04);
-  drawArc(fight, victim, victim === 0 ? host.position : fight.bot.body.position, vx, vy, vz);
+  // Each hit in a row lands harder: a longer freeze, a bigger burst, a higher crack on top of the thump.
+  const at3 = victim === 0 ? host.position : fight.bot.body.position, burst = fight.burst;
+  host.hitstop?.(HIT.hitstop + 0.025 * streak);
+  host.sound(55, .32, 'sine', .16); host.sound(130, .14, 'square', .08); host.sound(700 + 260 * streak, .07, 'triangle', .05 + .015 * streak);
+  if (victim === 1) {
+    burst.t = 0; burst.size = 1.8 + 0.8 * streak; burst.mat.color.setHex(streak >= 2 ? 0xe17430 : 0xffffff);
+    burst.ring.position.set(at3.x, at3.y - 0.7, at3.z); burst.ring.rotation.set(0, Math.atan2(direction.x, direction.z), 0);
+  }
+  drawArc(fight, victim, at3, vx, vy, vz);
 }
 
 function drawArc(fight: ArenaFight, victim: 0 | 1, from: THREE.Vector3, vx: number, vy: number, vz: number): void {
@@ -683,6 +710,7 @@ function knockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   if (fight.state === 'fight') other.score++;
   if (fight.dummy && who === 1) fight.bot.frozen = true;
   const extra = hit && fight.missions && fight.state === 'fight' && !(fight.howTo && fight.howTo.step < 2) ? missionKnockOff(fight, host, who) : '';
+  if (fight.missions) fight.rivalShown = fight.missions[1].progress;
   host.slowMo?.(0.9);
   host.sound(1320, .16, 'square', .05); host.sound(880, .3, 'square', .05); host.sound(110, .7, 'sawtooth', .07);
   host.shake?.(who === 0 ? 1.1 : 0.6);
@@ -761,6 +789,14 @@ function respawnZone(fight: ArenaFight, opponent: THREE.Vector3): ArenaZone {
 }
 
 function updateFx(fight: ArenaFight, dt: number): void {
+  const u = fight.burst;
+  if (u.t < BURST_TIME) { u.t += dt; const k = Math.min(1, u.t / BURST_TIME); u.ring.visible = k < 1; u.ring.scale.setScalar(0.4 + u.size * (1 - (1 - k) * (1 - k))); u.mat.opacity = 1 - k; }
+  const heat = fight.rival.heat / HIT.heatMax, g = fight.heatGlow;
+  g.visible = heat > 0.05;
+  if (g.visible) {
+    const w = 0.12 + 0.3 * heat + 0.05 * heat * Math.sin((fight.clock + fight.time) * 14);
+    g.scale.set(1 + w, 1 + w * 0.45, 1 + w); fight.heatMat.color.setHex(0xe17430).lerp(HOT, Math.max(0, heat - 0.34));
+  }
   for (let i = 0; i < 2; i++) {
     const p = fight.pulseFx[i];
     if (p.t > 0.5) { p.ring.visible = false; continue; }
@@ -787,6 +823,9 @@ function syncRivalMesh(fight: ArenaFight, dt: number): void {
   } else m.scale.setScalar(1);
   if (fight.rival.invuln > 0) m.visible = fight.rival.alive && Math.sin(fight.clock * 30) > -0.3;
   else m.visible = fight.rival.alive;
+  // The name plate fades out up close, where it would fill the view.
+  const near = Math.hypot(b.position.x - fight.sense.player.x, b.position.z - fight.sense.player.z);
+  for (const c of m.children) if (c instanceof THREE.Sprite) c.material.opacity = Math.min(1, Math.max(0, (near - 5) / 4));
   fight.rivalBody.scale.y = b.sliding ? 0.6 : 1;
   fight.rivalBody.position.y = b.sliding ? -0.3 : 0;
 }
@@ -798,8 +837,10 @@ export interface ArenaBarOut {
   /** Small line under the big centre line. */
   sub: string;
   /** The fight panel: the goal in one line, your bar (hidden with the dummy), the arrow; and the rival-almost-done alarm. */
-  star: { on: boolean; line: string; bar: boolean; fill: number; cue: string };
+  star: { on: boolean; line: string; bar: boolean; fill: number; cue: string; rival: number };
   alarm: string;
+  /** The player's own heat, 0..1: the screen's edges glow with it. */
+  heat: number;
 }
 /** The fight's HUD: one panel, one alarm, one short warning, and the centre line for what just happened. */
 export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
@@ -810,6 +851,8 @@ export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
   out.alarm = fight.state === 'fight' && fight.alarm ? ALARM_LINE : '';
   const s = out.star;
   s.on = live; s.bar = !!M && fight.state === 'fight'; s.fill = M?.progress ?? 0; s.cue = fight.missionCue;
+  s.rival = M && fight.state === 'fight' && !h ? fight.rivalShown : -1;
+  out.heat = live && fight.player.alive ? fight.player.heat / HIT.heatMax : 0;
   s.line = h ? HOWTO_LINES[Math.min(h.step, HOWTO_LINES.length - 1)] : fight.dummy ? 'KNOCK THE DUMMY OFF · ' + fight.player.score : fight.state === 'sudden' ? 'TOUCH THE CORE TO WIN' : GOAL_LINE;
   if (fight.state === 'intro') { out.goal = fight.raceLine; return out; }
   if (fight.state === 'ready') { out.goal = GOAL_LINE; out.sub = 'PRESS ANY KEY'; return out; }

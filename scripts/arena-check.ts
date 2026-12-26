@@ -153,10 +153,12 @@ function spotChecks(fail: (m: string) => void): void {
       updateArenaFight(f, host, DT);
       if (i % 40 === 0) scene.getObjectByName('MISSION_MARKERS')!.traverse(o => { if (o instanceof THREE.Mesh) { const m = o.material as THREE.MeshBasicMaterial; seen += [o.geometry.type, m.color.getHexString(), m.opacity, o.visible, ...o.scale.toArray().map(v => v.toFixed(4)), ...o.position.toArray().map(v => v.toFixed(3))].join(','); } });
     }
-    return { all: seen + sounds.join('|'), sounds: sounds.length, bar: f.missions![1].progress };
+    return { all: seen + sounds.join('|'), sounds: sounds.length, shown: f.rivalShown, bar: f.missions![1].progress };
   });
+  // What the HUD shows of the rival's bar must not climb while it stands on a spot.
   const a = watch(1), b = watch(0), c = watch(2), alike = a.all === b.all && a.all === c.all;
   console.log(`  the rival on its real spot and on a fake look and sound the same to the player: ${alike ? 'yes' : 'NO'} (${a.sounds} sounds each) · its bar: real ${(a.bar * 100).toFixed(0)}%, fake ${((b.bar + c.bar) * 100).toFixed(0)}%`);
+  if (a.shown !== b.shown || a.shown !== c.shown) fail('the rival bar on the HUD gives away a real spot');
   if (!alike || a.sounds < 4) fail('a fake spot can be told from a real one');
   if (a.bar <= 0 || b.bar + c.bar > 0) fail('a real spot must fill the bar and a fake must not');
 
@@ -383,7 +385,7 @@ export function runArenaCheck(quick = false): boolean {
   const E = Number(process.env.ARENA_N) || 100, count = (d: BotDifficulty) => d === 'normal' ? E * 3 : E;
   const pct = (x: number, n: number) => (x / n * 100).toFixed(0) + '%';
   console.log(`  bot against bot (player side = DECENT, a stand-in for a decent player; simulated, not a playtest) · ${BEACON.seconds} s on the star fills the bar, a steal takes up to ${STEAL.share * 100}%:`);
-  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.35], normal: [0.26, 0.45], hard: [0.55, 0.85] };
+  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.35], normal: [0.42, 0.62], hard: [0.55, 0.85] };
   for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
     const N = count(d), fights = Array.from({ length: N }, (_, i) => simFight(d, (11 + i * 12) * 7919)), n = (f: (q: typeof fights[number]) => boolean) => fights.filter(f).length;
     const wins = n(f => f.winner === 'rival'), losses = n(f => f.winner === 'player'), kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);

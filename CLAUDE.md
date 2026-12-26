@@ -31,7 +31,8 @@ checker compares them). Every knock-off fills 45% of the attacker's bar; off a r
 steals up to 35%. Hits build heat. Attacking must always pay: the checker fails if standing on the star wins, or if guarding it beats attacking. Spots on a breaking zone move
 and the bar is kept; at 90 s the sudden-death core decides. High Ground, Ring Out, Courier and Puppet are
 switched off (`ACTIVE_KINDS` in Missions.ts), code kept: don't deal them. No overcharge.
-The fight HUD is deliberately tiny (goal line, bar, arrow, two cooldowns, short warnings): don't add text to it.
+The rival's bar is on the HUD but only catches up when it steps off a spot (live, it would expose fakes).
+The fight HUD is deliberately tiny (goal line, your bar, the rival's bar, arrow, two cooldowns, short warnings): don't add text to it.
 A player's first 3 fights wait for a key. HOW TO PLAY (src/game/arena/HowTo.ts) is offered before the first one.
 The bot gets a `MissionView` (its own spots, and only the positions of the player's): never hand it the player's
 `real`. `check:gauntlet` holds win rates, fight length (most in 40-70 s) and sudden death (under 10%)
