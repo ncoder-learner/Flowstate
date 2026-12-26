@@ -24,10 +24,14 @@ import * as THREE from 'three';
 import { FEEL } from '../../config';
 import type { RampSurface } from '../Momentum';
 import { RacerBody, type BotDifficulty, type RacerInput } from '../race/RaceBot';
-import { onNode, WORK_RADIUS, type MissionView, type ObjectiveNode } from './Missions';
+import { NODE_RADIUS, onNode, WORK_RADIUS, type MissionView, type ObjectiveNode } from './Missions';
 import { ARENA_DASH, groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
 
 const DT = 1 / 120, EYE = 1.7;
+/** Closer than this to its spot the bot goes on to it, player or no player. */
+const HOLD_RADIUS = 7;
+/** The player still on a spot this long (s) after a look: look again. */
+const SETTLE_AGAIN = 1;
 
 export interface FightProfile {
   /** Seconds between noticing and acting (re-decides this often). */
@@ -61,9 +65,9 @@ export interface FightProfile {
   noPulse?: boolean;
 }
 export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
-  easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35, fake: 0.6, bluffTime: 4, interrupt: 0.25, hunt: 0.3 },
-  normal: { reaction: 0.38, aim: 0.3, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.22, fake: 0.45, bluffTime: 2.5, interrupt: 0.6, hunt: 0.35 },
-  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0, fake: 0.15, bluffTime: 1.2, interrupt: 1.1, hunt: 0.35 },
+  easy: { reaction: 0.6, aim: 0.45, pulseRange: 3.8, pulseChance: 0.5, dodge: 0, dashAttack: 0, tackle: 0.1, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35, fake: 0.35, bluffTime: 3, interrupt: 0.15, hunt: 0.1 },
+  normal: { reaction: 0.38, aim: 0.3, pulseRange: 4.4, pulseChance: 0.72, dodge: 0.2, dashAttack: 0.2, tackle: 0.2, recoverDash: 0.8, turnRate: 5.5, centreBias: 0.3, idle: 0.03, sloppy: 0.22, fake: 0.15, bluffTime: 2, interrupt: 0.35, hunt: 0.1 },
+  hard: { reaction: 0.16, aim: 0.07, pulseRange: 4.8, pulseChance: 0.95, dodge: 0.7, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0, fake: 0.12, bluffTime: 1.2, interrupt: 0.6, hunt: 0.1 },
 };
 
 /** What the bot sees each tick (filled by the fight, one reused object). */
@@ -108,6 +112,9 @@ export class ArenaBot {
   private fakeNode = 0;
   private fakeDwell = 0;
   private settled = 0;
+  private away = 0;
+  /** On its spot: it stays put and pulses, no dashes or tackles that would carry it off. */
+  private holding = false;
   /** Seconds it has seen the player linger at each of the player's objectives (fades). */
   readonly suspicion = [0, 0, 0];
   private readonly goal = new THREE.Vector3();
@@ -246,9 +253,12 @@ export class ArenaBot {
     const m = sense.mission!.mine, p = this.body.position, gap = Math.hypot(sense.player.x - p.x, sense.player.z - p.z);
     // A bluff lasts until it has been seen standing there a moment.
     if (this.plan === 'fake') { const n = m.nodes[this.fakeNode]; if (Math.hypot(n.x - p.x, n.z - p.z) < 1.8) this.fakeDwell -= DT; if (this.fakeDwell <= 0 || sense.warn.has(n.zone)) this.planTime = 0; }
-    // The player settling on an objective is worth a fresh decision, once a visit.
+    // The player settling on a spot is worth a fresh decision, and another every few seconds they stay there.
     if (at < 0) this.settled = 0;
-    else if (this.settled >= 0) { this.settled += DT; if (this.settled > 1.2 + P.reaction * 2) { this.settled = -1; if (this.plan !== 'interrupt') this.planTime = 0; } }
+    else { this.settled += DT; if (this.settled > 1.2 + P.reaction * 2) { this.settled = -SETTLE_AGAIN; if (this.plan !== 'interrupt') this.planTime = 0; } }
+    // Job done (they left the spot, or were knocked off it): back to its own star.
+    this.away = at < 0 ? this.away + DT : 0;
+    if (this.plan === 'interrupt' && this.away > 1.2 || !sense.playerAlive && this.plan !== 'mission') this.planTime = 0;
     if (this.planTime > 0) return;
     const bluffed = this.plan === 'fake';
     this.planTime = 2 + this.rand() * 2.5;
@@ -261,7 +271,8 @@ export class ArenaBot {
       for (const n of m.nodes) { const d = Math.hypot(n.x - p.x, n.z - p.z); if (n.index !== m.real && !sense.warn.has(n.zone) && d < best) { best = d; i = n.index; } }
       if (i >= 0) { this.plan = 'fake'; this.fakeNode = i; this.fakeDwell = P.bluffTime * (1 + this.rand() * 0.5); this.planTime = 6 + P.bluffTime; return; }
     }
-    this.plan = 'mission';
+    // A real visit to the star is a longer stay.
+    this.plan = 'mission'; this.planTime += 3;
   }
 
   /** The objective to stand on now, the centre with a core in hand, or null to go for the player. */
@@ -273,9 +284,10 @@ export class ArenaBot {
     const node: ObjectiveNode = m.nodes[this.plan === 'fake' ? this.fakeNode : m.real], p = this.body.position;
     if (m.carrying) return this.layout.core;
     if (sense.warn.has(node.zone)) return null;
-    // Defend the spot: a player this close to it gets fought.
-    const near = Math.hypot(node.x - p.x, node.z - p.z) < 7;
-    if (sense.playerAlive && near && dist < 8) return null;
+    // Hold the spot: once on it, stay and fight from there (it faces the player and pulses). A player in the way
+    // on the walk over gets fought.
+    const near = Math.hypot(node.x - p.x, node.z - p.z) < HOLD_RADIUS;
+    if (sense.playerAlive && !near && dist < 5) return null;
     // Ring Out: hit them from inside the zone, so go for a player who is in it.
     if (m.kind === 'ringout' && this.plan === 'mission' && sense.playerAlive) {
       const z = this.layout.zones.find(q => q.id === node.zone)!, px = sense.player.x, pz = sense.player.z;
@@ -328,7 +340,7 @@ export class ArenaBot {
       this.decide = P.reaction * (0.75 + this.rand() * 0.5);
       this.aimErr = (this.rand() - 0.5) * 2 * P.aim;
       if (this.mode === 'chase' && this.rand() < P.idle) { this.mode = 'idle'; this.modeTime = 0; }
-      else if (this.mode === 'chase' && sense.playerAlive && !sense.core && b.grounded) {
+      else if (this.mode === 'chase' && sense.playerAlive && !sense.core && b.grounded && !this.holding) {
         const facing = Math.abs(this.yawErr(sense.player.x, sense.player.z));
         // Only commit where a miss still lands on the arena: ground 4 m beyond the player.
         const ux = dist > 0.1 ? toPx / dist : 0, uz = dist > 0.1 ? toPz / dist : 0;
@@ -379,6 +391,7 @@ export class ArenaBot {
     }
     // Across zones: follow the ramps.
     const goalZone = this.zoneOf(gx, gz, sense);
+    this.holding = !!post && !leave && Math.hypot(post.x - p.x, post.z - p.z) < NODE_RADIUS;
     this.liningUp = false;
     const onRamp = rampAt(this.layout, p.x, p.z, sense.broken);
     if (onRamp && !(goalZone && rampAt(this.layout, gx, gz, sense.broken) === onRamp)) {

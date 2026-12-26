@@ -1,7 +1,7 @@
 # FLOWSTATE: start here
 
-**Showdown:** race a rival through a mirrored momentum-parkour course, get a secret mission, outplay
-them in a short knockback arena. Browser game, web first (Quest 3S work is paused by the owner).
+**Showdown:** race a rival through a mirrored momentum-parkour course, then stand on your star to win
+a short knockback fight. Browser game, web first (Quest 3S work is paused by the owner).
 TypeScript · Three.js 0.180 · Vite 7 · Rapier compat 0.19 · LocalStorage saves.
 
 ## Master plan
@@ -11,7 +11,7 @@ starting any phase, especially §1 (vision), §3 (product rules), §4 (Showdown 
 It overrides every older roadmap and design doc, including `docs/COMPETITIVE_SHOWDOWN_DESIGN.md`.
 
 Product rules (plan §3, summarized):
-1. Simple first: a new player understands the round in 60 s (race, secret mission, knock them off, complete it).
+1. Simple first: a new player understands the round in 60 s (race, stand on your star, knock them off theirs).
 2. Short and high energy: rounds about 2.5 min, no dead time.
 3. Knockback only, no guns. Old weapons stay frozen.
 4. Single player first: every mode playable against bots. Prove fun offline before netcode.
@@ -23,18 +23,22 @@ Product rules (plan §3, summarized):
 
 ## Current phase
 
-**Phase 3: Missions and bluffing** (Phase 2 approved 2026-12-21). After the race both fighters get a
-secret mission on a flip card and three lit objectives, one real (src/game/arena/Missions.ts, numbers
-and rules at the top). Completing your real mission wins; knock-offs only buy time, and a knock-off at
-an objective steals progress. Objectives on a breaking zone move and keep progress; overcharge at 40 s;
-at 90 s the sudden-death core decides. The bot gets a `MissionView` (its own mission, and only the
-positions of the player's objectives): never hand it the player's `real` or `kind`; the checker proves
-it acts the same whatever they are. `check:gauntlet` holds each mission's win rate and the fight length
-in a band (`node scripts/check-gauntlet.mjs --only gauntlet|race|arena` runs one part).
+**Phase 3: Missions and bluffing** (Phase 2 approved 2026-12-21; first version of Phase 3 NOT approved
+2026-12-26: too much to read). One mission now: each fighter has three spots, one real. Only its owner sees
+the star on it. Standing on it fills your bar (22 s); a full bar wins. Fakes fill nothing but look and sound the
+same to the rival (`occupied` in ArenaFight.ts drives the flare and hum and must never depend on `real`; the
+checker compares them). Knocking the rival off their real spot steals up to 35%. Spots on a breaking zone move
+and the bar is kept; at 90 s the sudden-death core decides. High Ground, Ring Out, Courier and Puppet are
+switched off (`ACTIVE_KINDS` in Missions.ts), code kept: don't deal them. No overcharge.
+The fight HUD is deliberately tiny (goal line, bar, arrow, two cooldowns, short warnings): don't add text to it.
+A player's first 3 fights wait for a key. HOW TO PLAY (src/game/arena/HowTo.ts) is offered before the first one.
+The bot gets a `MissionView` (its own spots, and only the positions of the player's): never hand it the player's
+`real`. `check:gauntlet` holds win rates, fight length (most in 40-70 s) and sudden death (under 10%)
+(`node scripts/check-gauntlet.mjs --only gauntlet|race|arena` runs one part).
 Arena basics (Phase 2): pulse is Q or left click (2.2 s cooldown, on the HUD); the arena dash (C) is
 always available (0.35 s cooldown); a hit locks dash and double jump for 0.75 s; a knock-off is a 2 s
 respawn; five zones break over 90 s. A match is one round. ARENA PRACTICE skips the race; TRAINING DUMMY
-has no missions. Gate to Phase 4: the owner enjoys reading and fooling the bot.
+has no spots. Gate to Phase 4: the owner knows what to do at every moment, and enjoys fooling the bot.
 
 Build strictly one phase at a time in plan §5 order. At the end of each phase: stop, report
 (Code implemented / Build and CI verified / Browser tested / Quest: paused / Known issues), wait for

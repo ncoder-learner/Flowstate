@@ -8,9 +8,9 @@ where they conflict. Read it fully before starting any phase.
 
 ## 1. The vision in one line
 
-**Race to the arena, get a secret mission, outplay your rival.**
+**Race to the arena, stand on your star, outplay your rival.**
 Two runners race through a mirrored momentum-parkour course. Whoever finishes first gets to set up the
-arena. Then each gets a secret mission, and a short knockback fight decides who completes theirs first.
+arena. Then each has three spots, one of them real, and a short knockback fight decides who fills theirs first.
 Movement skill wins the race, the fight and the mind game. Rounds are about 2.5 minutes.
 
 ### How we got here (Neal's playtests, 2026-12-19)
@@ -32,7 +32,7 @@ Movement skill wins the race, the fight and the mind game. Rounds are about 2.5 
 ## 3. Product rules that override everything else
 
 1. **Simple first.** A new player must understand the round in 60 seconds:
-   race, get a secret mission, knock them off, complete your mission.
+   race, stand on your star, knock them off theirs.
 2. **Short and high energy.** Target round length about 2.5 minutes. No phase may be dead time.
 3. **Knockback only, no guns.** Fights use pulses, dashes, slide-tackles and the arena itself.
    Old weapons stay frozen.
@@ -52,7 +52,7 @@ Movement skill wins the race, the fight and the mind game. Rounds are about 2.5 
 | Phase | Target time |
 |---|---|
 | Run | about 45 s |
-| Mission reveal | 3 s |
+| Goal line | 3 s (waits for a key in a player's first 3 fights) |
 | Setup, first finisher only | up to 10 s, and the second finisher watches it happen live |
 | Arena | about 90 s, hard cap, arena shrinks |
 | Reveal | about 10 s |
@@ -65,10 +65,17 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 - Each side has a blue safe line and an orange fast line, using the Phase 0.5 movement and course checker.
 - Mirrored halves must be provably equal: run the course checker on both sides.
 
-### 2. Mission reveal
-- On finishing, a card flips: your secret mission.
-- Three objectives in the arena light up in your color. Only one is real. The opponent sees your three
-  lit objectives too, and you see theirs. You must fake interest in the decoys.
+### 2. The star (owner decision, 2026-12-26: one mission, simplified hard)
+- One line, no card: **STAND ON YOUR STAR TO WIN**. A player's first 3 fights wait for a key; after that it shows for 3 s.
+- Each player has three spots in their color. One is real, marked with a big star only its owner sees.
+  Standing on it fills your bar; a full bar wins. The other two are fakes: they fill nothing, but look and
+  sound the same to the rival. The opponent sees your three spots and you see theirs.
+- Your star is the brightest thing in the arena. Rival spots are smaller and crimson.
+- In the fight the screen shows only: the goal in one line, your bar, an arrow with the distance to your star,
+  and the pulse and dash cooldowns. Short warnings appear when needed (a zone breaking under you, and
+  RIVAL ALMOST DONE: KNOCK THEM OFF once the rival's bar passes 75%).
+- **HOW TO PLAY**: a practice under 60 s, one step at a time (fill your star, bluff on another spot, knock the
+  rival off theirs), offered before the first fight.
 
 ### 3. Setup, first finisher only
 - Setup time = lead time, capped at 10 s.
@@ -80,28 +87,22 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 ### 4. The Arena
 - Knockback only: kinetic pulse, dash hits, slide-tackle. Getting knocked off the arena means a short
   respawn delay, not a loss.
-- **You win only by completing your real mission.**
-- **Interrupting steals progress**: knock an opponent off while they work an objective and you take
-  part of their progress toward yours.
+- **You win by filling your bar on your star** (or, if time runs out, by touching the core first).
+- **Interrupting steals progress**: knock an opponent off while they stand on their real spot and you take
+  part of their bar.
 - **The arena shrinks**: zones break apart over 90 s, forcing action and ending stalemates.
 - **Sudden death**: if time runs out, a core drops in the center; first to touch it wins.
 
 ### 5. The Reveal
-- Shows both real missions, with a replay of each player's key moments labeled FAKE and REAL.
+- Shows where both real stars were, with a replay of each player's key moments labeled FAKE and REAL.
 - Shows who stole progress, knock-offs, and the winning moment. Then the next round or a rematch.
 
-### v1 missions
-Missions should look alike on purpose, so any action could be real or a bluff:
-- **Beacon**: activate your real objective node for a total of 14 s.
-- **High Ground**: stand on your real elevated objective (core or spire) for 24 s total, in a wider circle.
-- **Ring Out**: knock the opponent off the arena 3 times while standing in your real zone (owner decision,
-  2026-12-21, since Phase 2 fights averaged about 5 knock-offs).
-- **Courier**: carry a core from your real objective to the center, twice. Falling off drops it.
-- **Puppet**: make the opponent touch your real objective node, 3 times.
-
-Shared rules (Phase 3): knocking someone off at one of their objectives steals up to 34% of a mission. When a
-zone breaks, its objectives move to a surviving zone and keep their progress. **Overcharge** from 40 s:
-objectives charge three times as fast and steals double, so stalemates break before the 90 s core.
+### Mission numbers
+- The star fills in 22 s of standing on it. A steal takes up to 35% of a bar, from the real spot only.
+- When a zone breaks, its spots move to a surviving zone and the bar is kept.
+- No overcharge. Target: most fights end in 40 to 70 s and under 10% reach sudden death.
+- **Switched off, code kept** (owner decision, 2026-12-26: too much to read and learn at once): High Ground,
+  Ring Out, Courier, Puppet. Do not deal them again unless Neal asks.
 
 ### v1 gear (pick one)
 - **Bounce pad**: place it once, launches anyone who steps on it.
@@ -118,8 +119,8 @@ objectives charge three times as fast and steals double, so stalemates break bef
 
 ### Bots
 - Bots run the Run on both lines at chosen difficulty.
-- In the arena, bots pursue their real mission, sometimes visit decoys to bluff, and interrupt the player
-  when they see them working an objective.
+- In the arena, bots stand on their star, sometimes on a fake to bluff, and interrupt the player when they
+  see them on a spot. A bot never knows which of the player's spots is real.
 - Same physics as the player. No cheating.
 - Difficulty: Easy, Normal, Hard.
 
@@ -134,7 +135,7 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 | 1. The Run | Mirrored race course with crossing paths, one bot opponent racing on the other side, finish order and lead time | Racing the bot is tense and close |
 | 2. The Arena | Arena with zones, knockback pulse, dash hits, slide-tackle, respawn delay, shrinking zones, sudden-death core. Test with the bot as a simple fighter | Knocking each other off feels great |
 | 2.5 Segment library | Not built yet. A library of course segments, each with its own combo (slide into a slot then jump, launch pad into a mid-air dash, chute into a jump at the bottom, a late dash onto a beam, and more). Every round stitches a new random mirrored course from them, and the checker (`check:gauntlet`) validates each stitched course before it is used | Fresh courses every round still feel fair and readable |
-| 3. Missions and bluffing | Mission reveal card, three lit objectives with one real, the five v1 missions, progress stealing, bot that bluffs a little | Neal enjoys reading and fooling the bot |
+| 3. Missions and bluffing | One mission: three spots with one real star, a bar, stealing, HOW TO PLAY, bot that bluffs a little | Neal enjoys reading and fooling the bot |
 | 4. Setup and gear | Setup phase from lead time, four gear items, zone collapse choice | Winning the race clearly matters |
 | 5. Reveal and match flow | FAKE and REAL replay, single-round matches with an instant rematch, results, slow-mo knock-offs | A full match is fun start to finish |
 | 6. Online 1v1 | WebRTC peer-to-peer, invite codes, bot fill-in, lag handling for knockback | Online feels as good as offline |
@@ -152,3 +153,5 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 - Must be fun as single player. Bots fill every empty slot.
 - No accusation mechanic.
 - Knockback fights only, no guns.
+- Phase 3 playtest (2026-12-26): five missions on a card was too much. "I was assigned something, had no time to
+  read it, and never knew what to do." One goal, one line, always on screen, and as little other text as possible.

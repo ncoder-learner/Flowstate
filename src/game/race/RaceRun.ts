@@ -380,12 +380,14 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
  * the fight starts in the arena. The race result shows as the fight's intro banner.
  */
 /** Arena practice: skip the race and go straight to the fight. */
-export function skipToArena(run: RaceRun, host: GauntletHost, dummy = false): void {
+export type ArenaKind = 'practice' | 'dummy' | 'howto';
+export function skipToArena(run: RaceRun, host: GauntletHost, kind: ArenaKind = 'practice'): void {
+  const dummy = kind === 'dummy';
   run.state = 'done'; run.resultShown = true;
-  beginFight(run, host, dummy ? 'TRAINING DUMMY' : 'ARENA PRACTICE · NO RACE', dummy ? 'Training dummy.' : 'Arena practice (no race).', dummy);
+  beginFight(run, host, dummy ? 'TRAINING DUMMY' : 'ARENA PRACTICE · NO RACE', dummy ? 'Training dummy.' : 'Arena practice (no race).', dummy, kind === 'howto');
 }
 
-function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practiceDetail = '', dummy = false): void {
+function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practiceDetail = '', dummy = false, howTo = false): void {
   const course = run.course;
   const gone = new Set([...course.colliders, ...course.blockers.A]);
   for (let i = host.colliders.length - 1; i >= 0; i--) if (gone.has(host.colliders[i])) host.colliders.splice(i, 1);
@@ -402,7 +404,7 @@ function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practic
     const label = makeLabel('TRAINING DUMMY', '#ff3d6e');
     if (label) { label.position.y = 1.25; label.scale.set(2.2, 0.55, 1); run.rivalMesh.add(label); run.disposables.push(label.material.map!, label.material); }
   }
-  run.fight = startArenaFight(host as ArenaHost, run.arena, run.difficulty, run.rivalMesh, run.rivalBody, practiceLine || line, practiceDetail || detail, { dummy });
+  run.fight = startArenaFight(host as ArenaHost, run.arena, run.difficulty, run.rivalMesh, run.rivalBody, practiceLine || line, practiceDetail || detail, { dummy, howTo });
 }
 
 export interface RaceOutcome { playerFirst: boolean; lead: number; playerTime: number; rivalTime: number }
@@ -418,7 +420,7 @@ export function raceOutcome(run: RaceRun): RaceOutcome {
 export interface RaceBarState extends ArenaBarOut { cue: RaceCue }
 export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
   if (run.fight) { arenaBar(run.fight, out); out.cue = ''; return out; }
-  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false; out.reveal = false; out.mission.on = false;
+  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false; out.star.on = false; out.alarm = '';
   out.count = run.state === 'ready' ? 'CLICK TO START' : run.state === 'countdown' ? String(Math.max(1, Math.ceil(run.countdown))) : run.state === 'racing' && run.time < 0.8 ? 'GO' : '';
   out.goal = run.state === 'ready' || run.state === 'countdown' || (run.state === 'racing' && run.time < 1.5) ? 'BEAT YOUR RIVAL TO THE ARENA' : '';
   out.sub = out.goal ? MISSION_INTRO : '';

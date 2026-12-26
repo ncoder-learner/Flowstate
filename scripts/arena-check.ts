@@ -14,15 +14,17 @@
  *    Normal and Hard: quick, accurate, uses every move); Easy should lose to it most of the time,
  *    Normal about half, Hard win most. Every fight ends, knock-offs happen, the bots rarely fall
  *    off on their own.
- *  - missions: dealt fairly, never impossible after any break, the bot acts the same whatever the
- *    player's real mission is, and each mission's average time and win rate stay in a band.
+ *  - star spots: dealt fairly, never impossible after any break; only the star mission is ever dealt; the
+ *    bot acts the same whichever of the player's spots is real; the rival on a real spot and on a fake
+ *    looks and sounds the same; only a knock-off from the real spot steals; most Normal fights end in
+ *    40 to 70 s and under 10% reach sudden death; HOW TO PLAY takes under a minute.
  * Simulated, not a playtest.
  */
 import * as THREE from 'three';
 import { buildArenaCourse } from '../src/game/arena/ArenaCourse';
 import { ArenaBot, FIGHT_PROFILES, type FightProfile } from '../src/game/arena/ArenaBot';
 import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaHost, missionView } from '../src/game/arena/ArenaFight';
-import { dealMissions, MISSION_KINDS, MISSION_TEXT, moveObjectives, type MissionKind } from '../src/game/arena/Missions';
+import { BEACON, dealMissions, MISSION_KINDS, moveObjectives, STEAL, type MissionKind, type MissionState } from '../src/game/arena/Missions';
 import { ARENA_DASH, ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
 import { RACE_LAYOUT } from '../src/game/race/RaceCourse';
 import { RacerBody, type BotDifficulty } from '../src/game/race/RaceBot';
@@ -55,7 +57,7 @@ function knockTravel(layout: ArenaLayout, x: number, z: number, top: number, dx:
 }
 
 /** A stand-in for a decent human player (a guess, not data): between Normal and Hard, a little slow to dodge. */
-export const DECENT: FightProfile = { reaction: 0.34, aim: 0.18, pulseRange: 4.6, pulseChance: 0.8, dodge: 0.25, dashAttack: 0.3, tackle: 0.3, recoverDash: 0.95, turnRate: 6.5, centreBias: 0.4, idle: 0, sloppy: 0.08, fake: 0.12, bluffTime: 1.2, interrupt: 1, hunt: 0.4 };
+export const DECENT: FightProfile = { reaction: 0.34, aim: 0.18, pulseRange: 4.6, pulseChance: 0.8, dodge: 0.25, dashAttack: 0.3, tackle: 0.3, recoverDash: 0.95, turnRate: 6.5, centreBias: 0.4, idle: 0, sloppy: 0.08, fake: 0.12, bluffTime: 1.2, interrupt: 0.5, hunt: 0.1 };
 
 /** The same player once they have learned the combo: dash in, pulse on arrival. */
 export const COMBO: FightProfile = { ...DECENT, combo: 0.6 };
@@ -117,6 +119,72 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
     }
     return { kinds, time: f.time, sudden: f.sudden > 0, progress: f.missions!.map(m => m.progress), stolen: f.missions!.map(m => m.stolen), decoy: f.missions!.map(m => m.decoyTime), done: f.state === 'done', winner: f.winner, reason: f.winReason, score: [f.player.score, f.rival.score], falls: [f.player.falls, f.rival.falls], selfDestructs };
   } finally { Math.random = realRandom; }
+}
+
+/** A bare host: a player who stands where they are put and presses what the test says. */
+function testHost(sounds: string[]) {
+  const course = buildArenaCourse(), pos = new THREE.Vector3(), vel = new THREE.Vector3(), scene = new THREE.Scene();
+  const host: ArenaHost = { position: pos, velocity: vel, scene, world: new THREE.Group(), colliders: [...course.boxes], ramps: [...course.ramps], renderer: null as never, isVR: () => false, getYaw: () => 0, isGrounded: () => true, hasStartInput: () => true, placePlayer(p) { pos.copy(p); }, launch() {}, note: () => {}, sound: (...a) => { sounds.push(a.map(x => typeof x === 'number' ? x.toFixed(4) : x).join(' ')); }, showResult: () => {}, pulsePressed: () => false, isSliding: () => false, dashAge: () => -1, stun: () => {}, dashFromGround: () => false, dashReady: () => false };
+  return { course, host, pos, scene };
+}
+function spotChecks(fail: (m: string) => void): void {
+  const seeded = <T>(seed: number, run: () => T): T => { let s = seed; const real = Math.random; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647; try { return run(); } finally { Math.random = real; } };
+  /** The rival stands on its spot 1 for 4 s; everything the player's side can see and hear, as text. */
+  const watch = (real: number) => seeded(991, () => {
+    const sounds: string[] = [], { course, host, scene } = testHost(sounds);
+    const f = startArenaFight(host, course, 'normal', new THREE.Group(), new THREE.Mesh(), '', '');
+    f.bot.frozen = true; f.missions![1].real = real;
+    while (f.state !== 'fight') updateArenaFight(f, host, DT);
+    const n = f.missions![1].nodes[1]; f.bot.place(n.x, n.top, n.z, 0); sounds.length = 0;
+    let seen = '';
+    for (let i = 0; i < 480; i++) {
+      updateArenaFight(f, host, DT);
+      if (i % 40 === 0) scene.getObjectByName('MISSION_MARKERS')!.traverse(o => { if (o instanceof THREE.Mesh) { const m = o.material as THREE.MeshBasicMaterial; seen += [o.geometry.type, m.color.getHexString(), m.opacity, o.visible, ...o.scale.toArray().map(v => v.toFixed(4)), ...o.position.toArray().map(v => v.toFixed(3))].join(','); } });
+    }
+    return { all: seen + sounds.join('|'), sounds: sounds.length, bar: f.missions![1].progress };
+  });
+  const a = watch(1), b = watch(0), c = watch(2), alike = a.all === b.all && a.all === c.all;
+  console.log(`  the rival on its real spot and on a fake look and sound the same to the player: ${alike ? 'yes' : 'NO'} (${a.sounds} sounds each) · its bar: real ${(a.bar * 100).toFixed(0)}%, fake ${((b.bar + c.bar) * 100).toFixed(0)}%`);
+  if (!alike || a.sounds < 4) fail('a fake spot can be told from a real one');
+  if (a.bar <= 0 || b.bar + c.bar > 0) fail('a real spot must fill the bar and a fake must not');
+
+  /** The player pulses the rival off its spot 1 at the spire's edge; how much is stolen? */
+  const steal = (real: number) => seeded(7, () => {
+    const { course, host, pos } = testHost([]); let press = false;
+    host.pulsePressed = () => { const p = press; press = false; return p; }; host.getYaw = () => -Math.PI / 2;
+    const f = startArenaFight(host, course, 'normal', new THREE.Group(), new THREE.Mesh(), '', '');
+    f.bot.frozen = true;
+    while (f.state !== 'fight') updateArenaFight(f, host, DT);
+    const s = ARENA_LAYOUT.zones.find(z => z.id === 'spire')!, m = f.missions![1], n = m.nodes[1];
+    m.real = real; m.progress = 0.8; n.zone = 'spire'; n.x = s.x1 - 2; n.z = 3; n.top = s.top;
+    f.bot.place(n.x, n.top, n.z, 0); pos.set(n.x - 2.5, s.top + EYE, 3); press = true;
+    for (let i = 0; i < 360 && f.rival.falls === 0; i++) updateArenaFight(f, host, DT);
+    return { off: f.rival.falls > 0, got: f.missions![0].progress, left: m.progress };
+  });
+  const onReal = steal(1), onFake = steal(0);
+  console.log(`  knocked off the real spot at 80%: you gain ${(onReal.got * 100).toFixed(0)}%, they keep ${(onReal.left * 100).toFixed(0)}% · off a fake: you gain ${(onFake.got * 100).toFixed(0)}%`);
+  if (!onReal.off || !onFake.off || Math.abs(onReal.got - STEAL.share) > 0.02 || onFake.got > 0) fail('stealing must work from the real spot only');
+
+  // HOW TO PLAY, walked by the stand-in player.
+  const times = Array.from({ length: 10 }, (_, k) => seeded(100 + k * 77, () => {
+    const course = buildArenaCourse(), colliders = [...course.boxes], ramps = [...course.ramps], me = new ArenaBot(course.layout, 'normal', colliders, ramps, 50 + k, { ...DECENT, fake: 0, hunt: 0, interrupt: 0 });
+    let shown = 0;
+    const host: ArenaHost = {
+      get position() { return me.body.position; }, get velocity() { return me.body.velocity; }, scene: new THREE.Scene(), world: new THREE.Group(), colliders, ramps, renderer: null as never,
+      isVR: () => false, getYaw: () => me.body.yaw, isGrounded: () => me.body.grounded, hasStartInput: () => true, placePlayer(p, yaw) { me.place(p.x, p.y - EYE, p.z, yaw); }, launch() {}, note: () => {}, sound: () => {}, showResult: () => { shown++; },
+      pulsePressed: () => { const w = me.wantPulse; me.wantPulse = false; return w; }, isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), dashFromGround: () => me.body.dashFromGround, dashReady: () => me.body.canDash(), stun: () => {},
+    };
+    const f = startArenaFight(host, course, 'normal', new THREE.Group(), new THREE.Mesh(), '', '', { howTo: true });
+    let t = 0;
+    while (!shown && t < 120) {
+      const h = f.howTo!, view: MissionState = { ...f.missions![0], real: Math.min(h.step, 1) };
+      if (f.player.alive && f.state === 'fight') me.update(DT, { ...f.sense, player: f.bot.body.position, playerVel: f.bot.body.velocity, playerAlive: h.step === 2 && f.rival.alive, playerWindup: false, playerDashing: false, pulseReady: f.player.pulseCd <= 0 && f.player.windup < 0, mission: h.step === 2 ? null : { mine: view, theirNodes: [] } });
+      updateArenaFight(f, host, DT); t += DT;
+    }
+    return shown ? f.howTo!.total : Infinity;
+  })).sort((x, y) => x - y);
+  console.log(`  HOW TO PLAY, walked by the stand-in 10 times: median ${times[5].toFixed(0)} s, slowest ${times[9].toFixed(0)} s`);
+  if (times[9] > 60) fail('HOW TO PLAY takes over a minute');
 }
 
 export function runArenaCheck(quick = false): boolean {
@@ -291,38 +359,32 @@ export function runArenaCheck(quick = false): boolean {
         return trail;
       } finally { Math.random = realRandom; }
     };
-    const base = run(0, 'beacon'), same = [run(1, 'beacon'), run(2, 'beacon'), run(1, 'high'), run(2, 'ringout'), run(0, 'puppet')].every(t => t === base);
-    console.log(`  the bot moves identically whatever the player's real mission is (same player movements, 6 missions): ${same ? 'yes' : 'NO'}`);
-    if (!same) fail("the bot's movement depends on the player's secret mission");
+    const base = run(0, 'beacon'), same = [run(1, 'beacon'), run(2, 'beacon')].every(t => t === base);
+    console.log(`  the bot moves identically whichever of the player's three spots is real (same player movements): ${same ? 'yes' : 'NO'}`);
+    if (!same) fail("the bot's movement depends on which of the player's spots is real");
   }
-  // Bot against bot.
-  // Every pairing of the five missions, evenly. Normal gets more fights: its per-mission table is a gate.
-  const E = Number(process.env.ARENA_N) || 50, count = (d: BotDifficulty) => d === 'normal' ? E * 5 : E;
-  const deal = (i: number) => ({ player: MISSION_KINDS[i % 5], rival: MISSION_KINDS[Math.floor(i / 5) % 5] });
-  console.log(`  bot against bot (player side = DECENT, a stand-in for a decent player; simulated, not a playtest):`);
-  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.38], normal: [0.28, 0.48], hard: [0.52, 0.85] };
+  spotChecks(fail);
+  // Bot against bot. Normal gets more fights: its length is a gate.
+  const E = Number(process.env.ARENA_N) || 100, count = (d: BotDifficulty) => d === 'normal' ? E * 3 : E;
+  const pct = (x: number, n: number) => (x / n * 100).toFixed(0) + '%';
+  console.log(`  bot against bot (player side = DECENT, a stand-in for a decent player; simulated, not a playtest) · ${BEACON.seconds} s on the star fills the bar, a steal takes up to ${STEAL.share * 100}%:`);
+  const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.35], normal: [0.26, 0.45], hard: [0.55, 0.85] };
   for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
-    const N = count(d), fights = Array.from({ length: N }, (_, i) => simFight(d, (11 + i * 12) * 7919, DECENT, deal(i)));
-    const wins = fights.filter(f => f.winner === 'rival').length, losses = fights.filter(f => f.winner === 'player').length, kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);
-    const sd = fights.reduce((a, f) => a + f.selfDestructs[1], 0), sdMe = fights.reduce((a, f) => a + f.selfDestructs[0], 0), sudden = fights.filter(f => f.sudden).length, times = fights.map(f => f.time).sort((a, b) => a - b), mid = times.filter(t => t >= 40 && t <= 80).length;
+    const N = count(d), fights = Array.from({ length: N }, (_, i) => simFight(d, (11 + i * 12) * 7919)), n = (f: (q: typeof fights[number]) => boolean) => fights.filter(f).length;
+    const wins = n(f => f.winner === 'rival'), losses = n(f => f.winner === 'player'), kos = fights.reduce((a, f) => a + f.score[0] + f.score[1], 0);
+    const sd = fights.reduce((a, f) => a + f.selfDestructs[1], 0), sdMe = fights.reduce((a, f) => a + f.selfDestructs[0], 0), sudden = n(f => f.sudden), times = fights.map(f => f.time).sort((a, b) => a - b), mid = n(f => f.time >= 40 && f.time <= 70);
     const rate = (wins + (N - wins - losses) / 2) / N;
-    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (draws ${N - wins - losses}, rate ${(rate * 100).toFixed(0)}%) · knock-offs per fight ${(kos / N).toFixed(1)} · length median ${times[N >> 1].toFixed(0)} s, 40-80 s ${(mid / N * 100).toFixed(0)}% · sudden death ${sudden} · self-destructs rival ${sd}, player side ${sdMe}`);
+    console.log(`    ${d.padEnd(6)} rival wins ${wins}/${N} (${(rate * 100).toFixed(0)}%) · length median ${times[N >> 1].toFixed(0)} s, 40-70 s ${pct(mid, N)}, shorter ${pct(n(f => f.time < 40), N)}, longer ${pct(n(f => f.time > 70), N)} · sudden death ${pct(sudden, N)} · knock-offs per fight ${(kos / N).toFixed(1)} · fights with a steal ${pct(n(f => f.stolen[0] + f.stolen[1] > 0), N)} · self-destructs rival ${sd}, player side ${sdMe}`);
     if (fights.some(f => !f.done)) fail(`a ${d} fight did not end`);
+    if (fights.some(f => f.kinds.some(k => k !== 'beacon'))) fail('a switched-off mission was dealt');
     if (kos === 0) fail(`no knock-offs in ${d} fights`);
     if (sd > N * 1.5) fail(`the ${d} bot falls off on its own too often (${sd} in ${N} fights)`);
-    if (d === 'normal') {
-      if (mid / N < 0.5) fail(`only ${(mid / N * 100).toFixed(0)}% of Normal fights end between 40 and 80 s (want half or more)`);
-      for (const k of MISSION_KINDS) {
-        const row = [0, 1].map(side => { const q = fights.filter(f => f.kinds[side] === k), won = q.filter(f => f.winner === (side ? 'rival' : 'player')), done = won.filter(f => !f.sudden); return { win: won.length / q.length, done: done.length / q.length, at: done.reduce((a, f) => a + f.time, 0) / Math.max(1, done.length) }; });
-        const p = (x: number) => (x * 100).toFixed(0) + '%';
-        console.log(`      ${MISSION_TEXT[k].name.padEnd(11)} player wins ${p(row[0].win)} (completes ${p(row[0].done)}, average ${row[0].at.toFixed(0)} s) · Normal rival wins ${p(row[1].win)} (completes ${p(row[1].done)}, average ${row[1].at.toFixed(0)} s)`);
-        if (row[0].win < 0.4 || row[0].win > 0.8) fail(`${MISSION_TEXT[k].name}: the player wins ${p(row[0].win)}, outside 40-80%`);
-      }
-    }
+    if (sudden / N >= 0.1) fail(`${pct(sudden, N)} of ${d} fights reach sudden death (want under 10%)`);
+    if (d === 'normal' && mid / N < 0.5) fail(`only ${pct(mid, N)} of Normal fights end between 40 and 70 s (want half or more)`);
     if (rate < target[d][0] || rate > target[d][1]) fail(`${d} win rate against DECENT ${(rate * 100).toFixed(0)}% is outside ${target[d][0] * 100}-${target[d][1] * 100}%`);
   }
   for (const d of ['normal', 'hard'] as BotDifficulty[]) {
-    const N = E, rate = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) { const f = simFight(d, (11 + i * 12) * 7919, who, deal(i)); w += f.winner === 'player' ? 1 : f.winner === 'draw' ? 0.5 : 0; } return (w / N * 100).toFixed(0) + '%'; };
+    const N = E >> 1, rate = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) { const f = simFight(d, (11 + i * 12) * 7919, who); w += f.winner === 'player' ? 1 : f.winner === 'draw' ? 0.5 : 0; } return (w / N * 100).toFixed(0) + '%'; };
     console.log(`    dash + pulse combo player against ${d}: wins ${rate(COMBO)} of ${N} (the same dashes with no pulse: ${rate(DASH_ONLY)})`);
   }
   {

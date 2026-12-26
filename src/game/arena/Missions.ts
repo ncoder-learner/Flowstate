@@ -1,35 +1,31 @@
 /**
  * ============================================================================
- * FLOWSTATE SHOWDOWN: MISSIONS (Phase 3), the rules (no rendering, no input)
+ * FLOWSTATE SHOWDOWN: STAR SPOTS (Phase 3), the rules (no rendering, no input)
  * ============================================================================
- * Each fighter gets a secret mission and three lit objectives in their colour. One is real.
- * Everyone sees all six; only the owner knows which of theirs is real (and what the mission is).
- * Completing your real mission wins the round. Knock-offs only buy time, and:
+ * Each fighter has three spots in their colour. One is real: only its owner sees the star on it.
+ * Standing on the real spot fills the owner's bar; a full bar wins. A fake fills nothing, but looks
+ * and sounds the same to the rival (see `occupied` in ArenaFight.ts: it never looks at `real`).
  *
- *   BEACON       stand on your real objective for BEACON.seconds in total.
- *   HIGH GROUND  hold your real objective, always on the CORE or the SPIRE, for longer but with
- *                more room (a wider circle).
- *   RING OUT     land the hit that knocks the rival off while you stand in your real zone, 3 times.
- *   COURIER      pick up a core at your real objective, carry it to the centre, COURIER.count times.
- *                Falling off drops it.
- *   PUPPET       make the rival touch your real objective, PUPPET.count times (they must leave it
- *                in between).
- *
- * STEALING: knock the rival off while they work one of their objectives (real or decoy) and STEAL
- * of a whole mission moves from their progress to yours (never more than they have).
- * MOVING: when a zone breaks, its objectives move to a surviving zone and keep their progress; the
- * CORE never breaks and has room for all six, so no mission can become impossible.
- * FAIRNESS: the rival's objectives are the player's reflected across z = 0, like the arena.
+ * STEALING: knock the rival off while they stand on their real spot and up to STEAL.share of a bar
+ * moves from theirs to yours (never more than they have).
+ * MOVING: when a zone breaks, its spots move to a surviving zone and the bar is kept; the CORE never
+ * breaks and has room for all six, so no star can become impossible.
+ * FAIRNESS: the rival's spots are the player's reflected across z = 0, like the arena.
  *
  * An ObjectiveNode has no "real" flag on purpose: the bot is handed the player's nodes and nothing
- * else (see MissionView), so it cannot read the player's mission; it guesses from movement.
+ * else (see MissionView), so it cannot read which one is real; it guesses from movement.
+ *
+ * SWITCHED OFF (owner decision, 2026-12-26: one mission only): High Ground, Ring Out, Courier and
+ * Puppet. Their code stays, but dealMissions only draws from ACTIVE_KINDS.
  */
 import type { ArenaLayout, ArenaZone, ZoneId } from './ArenaLayout';
 
 export type MissionKind = 'beacon' | 'high' | 'ringout' | 'courier' | 'puppet';
 export const MISSION_KINDS: readonly MissionKind[] = ['beacon', 'high', 'ringout', 'courier', 'puppet'];
+/** The missions in play. The others are kept in code and never dealt. */
+export const ACTIVE_KINDS: readonly MissionKind[] = ['beacon'];
 export const MISSION_TEXT: Record<MissionKind, { name: string; line: string; unit: string }> = {
-  beacon: { name: 'BEACON', line: 'Stand on your real objective until it is charged.', unit: 'CHARGE' },
+  beacon: { name: 'STAR', line: 'Stand on your star to win.', unit: 'FILLED' },
   high: { name: 'HIGH GROUND', line: 'Hold the high ground at your real objective.', unit: 'HELD' },
   ringout: { name: 'RING OUT', line: 'Knock your rival off 3 times while you stand in your real zone.', unit: 'RING OUTS' },
   courier: { name: 'COURIER', line: 'Carry cores from your real objective to the centre.', unit: 'DELIVERED' },
@@ -37,14 +33,13 @@ export const MISSION_TEXT: Record<MissionKind, { name: string; line: string; uni
 };
 
 /** Standing on a node: within this radius (m) of it, on its deck. */
-export const NODE_RADIUS = 1.8;
-/** "Working" an objective (for stealing): within this of any of your own nodes. */
+export const NODE_RADIUS = 2.2;
+/** The bot counts the player as "at" a spot within this. */
 export const WORK_RADIUS = 4.5;
-/** Share of a whole mission stolen by a knock-off at an objective. */
-export const STEAL = { share: 0.34 };
-/** From this moment (s) objectives charge faster and steals are bigger, so a stalemate breaks. */
-export const OVERCHARGE = { at: 40, charge: 3, steal: 2 };
-export const BEACON = { seconds: 14 };
+/** Share of a whole bar stolen by knocking the rival off their real spot. */
+export const STEAL = { share: 0.35 };
+/** Seconds on the star for a full bar. */
+export const BEACON = { seconds: 22 };
 export const HIGH = { seconds: 24, radius: 3 };
 export const RINGOUT = { count: 3 };
 export const COURIER = { count: 2, pickup: 2.5, deliver: 0.6, radius: 2.2 };
@@ -95,7 +90,7 @@ export function dealMissions(L: ArenaLayout, rand: () => number, force: { player
   // Shuffled, so the order says nothing.
   for (let i = 2; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [places[i], places[j]] = [places[j], places[i]]; }
   const make = (owner: 0 | 1, forced?: MissionKind): MissionState => {
-    const kind = forced ?? pick(MISSION_KINDS);
+    const kind = forced ?? pick(ACTIVE_KINDS);
     // High Ground needs height; a Courier starting at the centre would have nothing to carry; Ring Out
     // needs a zone the rival has business in too: both have a node there, the busiest one first.
     const ringPlace: Place = places.includes('core') ? 'core' : places.includes('landing') ? 'landing' : 'spire';
@@ -129,12 +124,8 @@ const EYE = 1.7;
 export function onNode(n: ObjectiveNode, a: MissionActor, radius = NODE_RADIUS): boolean {
   return a.alive && Math.hypot(a.x - n.x, a.z - n.z) <= radius && Math.abs(a.y - EYE - n.top) < 1.6;
 }
-/** Working any of your own objectives, real or decoy (or carrying a core). */
-export function working(m: MissionState, a: MissionActor): boolean {
-  if (m.carrying) return true;
-  for (const n of m.nodes) if (onNode(n, a, WORK_RADIUS)) return true;
-  return false;
-}
+/** On the real spot (a knock-off from here steals). */
+export function onStar(m: MissionState, a: MissionActor): boolean { return onNode(m.nodes[m.real], a); }
 
 function gain(m: MissionState, share: number): MissionEvent {
   m.progress = Math.min(1, m.progress + share);
@@ -177,8 +168,8 @@ export function creditRingOut(m: MissionState, inZone: (zone: ZoneId) => boolean
   return true;
 }
 /** Move progress from the fighter knocked off at an objective to the one who did it. Returns the share moved. */
-export function stealProgress(from: MissionState, to: MissionState, scale = 1): number {
-  const share = Math.min(STEAL.share * scale, from.progress);
+export function stealProgress(from: MissionState, to: MissionState): number {
+  const share = Math.min(STEAL.share, from.progress);
   if (share <= 0) return 0;
   from.progress -= share; from.lost += share;
   gain(to, share); to.stolen += share;

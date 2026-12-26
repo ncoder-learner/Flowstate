@@ -66,8 +66,8 @@ const EDGE_IDLE = new THREE.Color(0x6a5fb0), EDGE_NEXT = new THREE.Color(0xe1743
 const CORE_MAT = {
   gem: new THREE.MeshBasicMaterial({ color: 0xffe08a }),
   beam: new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.22, depthWrite: false }),
-  ring: new THREE.MeshBasicMaterial({ color: 0xffffff }),
-  spireCap: new THREE.MeshBasicMaterial({ color: 0xffc857 }),
+  ring: new THREE.MeshBasicMaterial({ color: 0x3d4a66 }), // graphite: a bright ring here looked like a spot to stand on
+  spireCap: new THREE.MeshBasicMaterial({ color: 0x5b5392 }), // quiet: the player's star is the only gold light up here
 };
 const CORE_GEO = { gem: new THREE.OctahedronGeometry(0.9, 0), beam: new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, true) };
 
@@ -135,7 +135,7 @@ export function buildArenaCourse(layout: ArenaLayout = ARENA_LAYOUT): ArenaCours
   // --- Landmarks, so the arena reads at a glance ---
   const Z = (id: ZoneId) => layout.zones.find(z => z.id === id)!;
   {
-    // CORE: a white ring on the deck and four corner pylons.
+    // CORE: a graphite ring on the deck and four corner pylons.
     const c = Z('core'), b = batches.get('core')!.boxes, g = groups.get('core')!;
     const ring = new THREE.Mesh(GEO.well, CORE_MAT.ring);
     ring.rotation.x = Math.PI / 2; ring.scale.set(0.2, 0.2, 0.2); ring.position.set(layout.core.x, c.top + 0.06, layout.core.z); g.add(ring);
@@ -145,7 +145,7 @@ export function buildArenaCourse(layout: ArenaLayout = ARENA_LAYOUT): ArenaCours
     }
   }
   {
-    // SPIRE: a tall pylon with an amber cap, visible from the whole course.
+    // SPIRE: a tall pylon with a violet cap, visible from the whole course.
     const s = Z('spire'), b = batches.get('spire')!.boxes, cx = s.x1 - 1.5, cz = 0;
     b.add(MAT.structure, cx, s.top + 9, cz, 1.2, 18, 1.2);
     b.add(CORE_MAT.spireCap, cx, s.top + 18.4, cz, 2.2, 0.8, 2.2);
