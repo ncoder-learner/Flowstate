@@ -19,7 +19,7 @@ const EYE = 1.7, RATE = 30, MAX = RATE * 150;
 /** Per fighter and sample: x, feet, z, yaw, alive, the spot they stand on (-1 none), their real spot. */
 const F = 7, STRIDE = F * 2;
 /** Seconds: lead-in before the key moment, the longest clip, how long a bluff clip shows, the winning clip, slow motion round the hit. */
-export const REVEAL = { before: 1.1, longest: 2.6, bluff: 1.9, final: 2.3, slow: 0.45, slowFor: 0.3, minBluff: 0.8, hold: 0.35, clips: 3 };
+export const REVEAL = { before: 1.7, longest: 3.9, bluff: 3.1, final: 3.4, slow: 0.4, slowFor: 0.4, minBluff: 0.8, hold: 0.7, clips: 3 };
 
 interface Knock { at: number; hit: number; victim: 0 | 1; byHit: boolean; stolen: number }
 export interface FightRecord {

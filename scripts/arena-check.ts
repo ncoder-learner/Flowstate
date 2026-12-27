@@ -300,7 +300,7 @@ function revealChecks(fail: (m: string) => void): void {
   }
   onDone = null; lengths.sort((a, b) => a - b);
   console.log(`  reveal: ${N} fights, ${(clips / N).toFixed(1)} clips each (${Object.entries(kinds).map(([k, n]) => k + ' ' + n).join(', ')}) · win to result ${lengths[0].toFixed(1)}-${lengths[N - 1].toFixed(1)} s, median ${lengths[N >> 1].toFixed(1)}`);
-  if (lengths[N - 1] > 14 || lengths[N >> 1] < 6) fail('the reveal should take about 10 s');
+  if (lengths[N - 1] > 19 || lengths[N >> 1] < 11) fail('the reveal should take about 15 s');
   if (one > N * 0.1) fail('too many reveals show only the win');
 }
 

@@ -24,11 +24,11 @@ Product rules (plan §3, summarized):
 ## Current phase
 
 **Phase 5: Reveal and match flow** (Phase 4 approved 2026-12-27; built, waiting for the owner's playtest). When a fight ends, up to
-three moments replay from outside (about 10 s, any key skips): the best steal, bluff or knock-off, and always the winning one last.
+three moments replay from outside (about 15 s, any key skips; the owner asked for longer clips): the best steal, bluff or knock-off, and always the winning one last.
 Every spot is labelled REAL or FAKE, with one caption. `Reveal.ts` records the fight (`fight.record`, 30 samples a second), picks the
 clips (`pickMoments`) and plays them; nothing may read the record while the fight is on. `host.view` is its camera. No reveal for HOW TO
 PLAY or the dummy. Then a short result card; REMATCH is the button, Enter or R, and goes straight to the countdown. The checker holds
-the clips to the truth (a steal shows a real spot, a bluff a fake) and the length to about 10 s.
+the clips to the truth (a steal shows a real spot, a bluff a fake) and the length to about 15 s.
 Gate to Phase 6: a full match is fun start to finish.
 
 **Phase 4, setup and gear.** After the run its winner picks
