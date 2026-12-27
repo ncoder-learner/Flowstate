@@ -32,13 +32,13 @@
  * identically for B, and the race bot posts identical times on both halves.
  */
 import * as THREE from 'three';
-import { BAR_PAST, BEAM_WIDTH, buildRaceCourse, flightBarriers, NEEDLE_WIDTH, RACE_BUMP_RADIUS, RACE_LAYOUT, SLOT_CLEAR, SLOT_TOP, wallStops, type RaceDeck, type RaceHalf, type RaceLayout, type RaceLink, type RaceRamp, type Side } from '../src/game/race/RaceCourse';
+import { BAR_PAST, BEAM_WIDTH, buildRaceCourse, flightBarriers, gateCrossed, hasFallen, NEEDLE_WIDTH, RACE_BUMP_RADIUS, RACE_LAYOUT, SLOT_CLEAR, SLOT_TOP, wallStops, type RaceDeck, type RaceHalf, type RaceLayout, type RaceLink, type RaceRamp, type Side } from '../src/game/race/RaceCourse';
 import { beginnerLanding, flight, planGap, plainReach, sendLanding, sendReach, slideRunup, takeoff, type RunupSegment } from '../src/game/duel/GauntletLimits';
 import { driftLanding, flatKitReach, kitFlight, kitHeights, padLandsWithoutDash, padPlan, slideOffKinds, slideOffPlan } from '../src/game/race/RaceLimits';
 import { FEEL } from '../src/config';
-import { RaceBot, type BotProfileName } from '../src/game/race/RaceBot';
+import { RacerBody, RaceBot, type BotProfileName } from '../src/game/race/RaceBot';
 import { MOMENTUM, skillGain } from '../src/game/Momentum';
-import { BODY } from '../src/game/MoveCollide';
+import { BODY, bodyHits } from '../src/game/MoveCollide';
 
 const SPRINT = MOMENTUM.sprintSpeed, WALK = MOMENTUM.walkSpeed;
 const BLUE_SPRINT_MARGIN = 0.75, BLUE_WALK_MARGIN = 0.9;
@@ -73,7 +73,7 @@ function slideOffReach(v: number, dh: number): number {
 }
 
 /**
- * The energy beam holds a runner only after an air dash in that flight. At speed v: the widest
+ * Landing on the final beam with a dash. At speed v: the widest
  * dash-timing window (any air jump) that lands on it, and the earliest such dash.
  */
 function beamHoldWindow(v: number, gap: number, dh: number, depth: number): { width: number; first: number } {
@@ -260,11 +260,10 @@ function checkHalf(layout: RaceLayout, half: RaceHalf, print: boolean): { ok: bo
           comboNote = `JUMP · JUMP · DASH at ${V.toFixed(1)} m/s: ${kinds.some(k => k.noAir) ? 'lands WITHOUT an air jump' : 'needs the air jump'}, ${kinds.some(k => k.noDash) ? 'lands WITHOUT a dash' : 'needs the dash'}${hotNote}`;
           if (kinds.some(k => k.noAir || k.noDash)) linkFail(`JUMP · JUMP · DASH: ${comboNote}`);
         } else {
-          // The energy beam holds only a runner who air-dashed in that flight: the dash is needed at
-          // any speed (holdBeam, shared by the player and the bot). A dash landing must exist at the
-          // chute's speed and arriving hot, with a fair window.
+          // A late dash must land on the beam at the chute's speed and arriving hot, with a fair window. (The beam
+          // itself is solid for everyone.)
           const apex = MOMENTUM.slideJumpVy / MOMENTUM.gravity, hold = beamHoldWindow(V, gap, dh, depth), holdHot = beamHoldWindow(hot, gap, dh, depth);
-          comboNote = `DASH LATE · BEAM: beam ${(b1 - b0).toFixed(1)} m wide, holds only a runner who air-dashed in that flight (the dash is needed at every speed) · at ${V.toFixed(1)} m/s a landing dash window ${hold.width.toFixed(2)} s, earliest ${hold.first.toFixed(2)} s (apex ${apex.toFixed(2)} s: the dash comes in the fall) · hot ${hot.toFixed(1)} m/s: window ${holdHot.width.toFixed(2)} s`;
+          comboNote = `DASH LATE · BEAM: beam ${(b1 - b0).toFixed(1)} m wide, solid · at ${V.toFixed(1)} m/s a landing dash window ${hold.width.toFixed(2)} s, earliest ${hold.first.toFixed(2)} s (apex ${apex.toFixed(2)} s: the dash comes in the fall) · hot ${hot.toFixed(1)} m/s: window ${holdHot.width.toFixed(2)} s`;
           if (b1 - b0 > BEAM_WIDTH + 1e-6) linkFail('the beam is wider than BEAM_WIDTH');
           if (hold.width < 0.2 || holdHot.width < 0.2) linkFail('DASH LATE · BEAM: the holding dash window is under 0.2 s');
           if (hold.first <= apex) linkFail('DASH LATE · BEAM: a dash before the apex holds (it is not a late dash)');
@@ -410,26 +409,81 @@ export function botTime(layout: RaceLayout, side: Side, difficulty: BotProfileNa
   const course = buildRaceCourse(layout);
   const half = layout.halves[side];
   const bot = new RaceBot(layout, half, difficulty, course.collidersFor(side), course.ramps, course.pads, seed);
-  bot.body.beam = course.beams[side];
   const prev = bot.body.position.clone();
   let gates = 0, falls = 0, t = 0;
   bot.frozen = bot.reaction;
-  const crossed = (g: RaceHalf['finish'], p: THREE.Vector3) => {
-    const pa = g.axis === 'z' ? prev.z : prev.x, ca = g.axis === 'z' ? p.z : p.x;
-    if (!((pa - g.along) * g.dir < 0 && (ca - g.along) * g.dir >= 0)) return false;
-    const lat = g.axis === 'z' ? p.x : p.z;
-    return Math.abs(lat - g.latC) <= g.halfWidth + 1;
-  };
+  const crossed = (g: RaceHalf['finish'], p: THREE.Vector3) => gateCrossed(layout, g, prev, p);
   for (; t < 150; t += 1 / 60) {
     bot.update(1 / 60);
     const p = bot.body.position;
-    if (p.y < half.sections[Math.min(gates, half.sections.length - 1)].voidY) { falls++; bot.respawnAt(gates); bot.frozen = 1; prev.copy(bot.body.position); continue; }
+    if (hasFallen(layout, half, gates, p.x, p.y, p.z)) { falls++; bot.respawnAt(gates); bot.frozen = 1; prev.copy(bot.body.position); continue; }
     if (gates < half.gates.length) { if (crossed(half.gates[gates], p)) gates++; }
     else if (crossed(half.finish, p)) break;
     prev.copy(p);
   }
   course.dispose();
   return { time: t, falls, perfects: bot.body.perfects };
+}
+
+/**
+ * Every deck and ramp is solid and safe. A runner (the real movement model) is dropped on a grid over each one, and
+ * slid down every ramp at every speed, with the fewest gates they could have: they must land on it, never pass through
+ * it, and never be sent back while there is track under them. Each gate must count anywhere on its deck.
+ */
+function solidCheck(layout: RaceLayout): boolean {
+  const course = buildRaceCourse(layout), half = layout.halves.A, boxes = course.collidersFor('A'), DT = 1 / 120;
+  let ok = true, drops = 0, slides = 0, bad = 0;
+  const fail = (m: string) => { ok = false; if (bad++ < 12) console.log('  FAIL ' + m); };
+  const idle = { forward: false, slideHeld: false, jumpPress: false, slidePress: false, dash: false }, slide = { ...idle, slideHeld: true };
+  const rampY = (r: RaceRamp, s: number) => r.yA + (r.yB - r.yA) * (s - r.sA) / (r.sB - r.sA);
+  const drop = (id: string, x: number, z: number, top: number, speed: number, axis: 'x' | 'z', dir: number, slope: number, section: number) => {
+    if (bodyHits(boxes, x, top + 4 + BODY.eye, z, false) || bodyHits(boxes, x, top + 0.05 + BODY.eye, z, false)) return;
+    const b = new RacerBody(boxes, course.ramps); b.place(x, top + 4 + BODY.eye, z, 0); b.grounded = false; b.coyote = 0; b.velocity[axis] = speed * dir;
+    drops++;
+    for (let t = 0; t < 1.2; t += DT) {
+      b.step(idle);
+      const p = b.position, moved = (axis === 'z' ? p.z - z : p.x - x) * dir;
+      if (hasFallen(layout, half, Math.max(0, section - 1), p.x, p.y, p.z)) { fail(`${id}: sent back over solid track at (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`); return; }
+      if (b.grounded) { if (p.y - BODY.eye < top - slope * moved - 0.3) fail(`${id}: landed under its surface at (${x.toFixed(1)}, ${z.toFixed(1)})`); return; }
+    }
+    fail(`${id}: a runner dropped at (${x.toFixed(1)}, ${z.toFixed(1)}) falls through`);
+  };
+  const steps = (a: number, b: number, inset: number, step: number) => { const lo = Math.min(a, b) + inset, hi = Math.max(a, b) - inset, n = Math.max(1, Math.ceil((hi - lo) / step)); return Array.from({ length: n + 1 }, (_, i) => lo + (hi - lo) * i / n); };
+  for (const d of layout.decks) if (d.side !== 'B') for (const x of steps(d.x0, d.x1, 0.1, 2.5)) for (const z of steps(d.z0, d.z1, 0.1, 2.5)) drop(d.id, x, z, d.top, 0, 'x', 1, 0, d.section);
+  for (const r of layout.ramps) if (r.side !== 'B') {
+    const dir = Math.sign(r.sB - r.sA), slope = (r.yA - r.yB) / Math.abs(r.sB - r.sA), lats = steps(r.lat0, r.lat1, 0.1, 1.5);
+    for (const s of steps(r.sA, r.sB, 0.1, 2.5)) for (const l of lats) for (const v of [0, 25]) {
+      const left = Math.abs(r.sB - s); if (v > left) continue; // it would fly off the end
+      drop(r.id, r.axis === 'z' ? l : s, r.axis === 'z' ? s : l, rampY(r, s), v, r.axis, dir, slope, r.section);
+    }
+    // Down the whole ramp on a slide, from a crawl to flat out.
+    for (const l of lats) for (const v of [6, 14, 22, 30, 40, 55]) {
+      const b = new RacerBody(boxes, course.ramps), s0 = r.sA + dir * 0.6, x = r.axis === 'z' ? l : s0, z = r.axis === 'z' ? s0 : l;
+      if (bodyHits(boxes, x, rampY(r, s0) + BODY.eye + 0.05, z, true)) continue;
+      b.place(x, rampY(r, s0) + BODY.eye, z, r.axis === 'z' ? (dir < 0 ? 0 : Math.PI) : (dir > 0 ? -Math.PI / 2 : Math.PI / 2)); b.velocity[r.axis] = v * dir; b.sliding = true;
+      slides++;
+      for (let t = 0; t < 12; t += DT) {
+        b.step(slide);
+        const p = b.position, s = p[r.axis], y = p.y - BODY.eye;
+        if ((s - r.sB) * dir >= 0) break;
+        if (y < rampY(r, s) - 0.1) { fail(`${r.id}: slid through it at ${v} m/s, ${s.toFixed(1)} along`); break; }
+        if (y > rampY(r, s) + 0.1) { fail(`${r.id}: thrown off its surface at ${v} m/s, ${s.toFixed(1)} along`); break; }
+        if (hasFallen(layout, half, Math.max(0, r.section - 1), p.x, p.y, p.z)) { fail(`${r.id}: sent back while sliding at ${v} m/s`); break; }
+      }
+    }
+  }
+  for (const [i, g] of [...half.gates, half.finish].entries()) {
+    const d = layout.decks.find(k => k.id === g.deck)!, z = g.axis === 'z', y = g.top + BODY.eye;
+    for (const l of steps(z ? d.x0 : d.z0, z ? d.x1 : d.z1, 0, 1)) {
+      const at = (s: number) => z ? { x: l, y, z: s } : { x: s, y, z: l };
+      if (!gateCrossed(layout, g, at(g.along - g.dir * 0.1), at(g.along + g.dir * 0.1))) fail(`gate ${i + 1} is missed at ${l.toFixed(1)} across its deck`);
+    }
+  }
+  // And a real fall is still a fall, everywhere off the track.
+  if (!hasFallen(layout, half, 0, 60, half.sections[0].voidY - 1, 400)) fail('a runner off the track never falls');
+  course.dispose();
+  console.log(`\nSolid track: ${drops} drops and ${slides} full slides over every deck and ramp: ${ok ? 'none fell through, none sent back' : bad + ' FAILED'} · every gate counts across its whole deck`);
+  return ok;
 }
 
 export function runRaceCheck(): boolean {
@@ -439,6 +493,7 @@ export function runRaceCheck(): boolean {
   const A = checkHalf(layout, layout.halves.A, true);
   const B = checkHalf(layout, layout.halves.B, false);
   let ok = A.ok && B.ok && checkNeedle(layout);
+  if (!solidCheck(layout)) ok = false;
   if (B.ok) console.log(`\nSide B: all ${B.records.length} links pass (table identical to side A, see above).`);
 
   // Equality proof 1: B's geometry is A's reflected across z = 0; shared pieces are symmetric.

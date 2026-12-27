@@ -29,7 +29,7 @@ import * as THREE from 'three';
 import { FEEL } from '../../config';
 import { airSpeedStep, groundSpeedStep, MOMENTUM, normalLandingSpeed, skillGain, slideEntrySpeed, type RampSurface } from '../Momentum';
 import { flight, sendReach, slideRunup, takeoff } from '../duel/GauntletLimits';
-import { applyPad, holdBeam, jumpRoom, moveWithCollision, padUnder, standBlocked, type EnergyBeam, type MoveResult, type MoverState, type SpeedPad } from '../MoveCollide';
+import { applyPad, jumpRoom, moveWithCollision, padUnder, standBlocked, type MoveResult, type MoverState, type SpeedPad } from '../MoveCollide';
 import type { RaceDeck, RaceHalf, RaceLayout, RaceLink, RaceRamp, RaceSlot } from './RaceCourse';
 import { bestDriftPlan, padPlan, slideOffPlan, type Barrier } from './RaceLimits';
 import { BAR_PAST, flightBarriers } from './RaceCourse';
@@ -64,9 +64,7 @@ export class RacerBody {
   private lastPad = '';
   /** Set for one tick when a pad fires (for sounds). */
   padFired: SpeedPad | null = null;
-  /** This runner's energy beam (race), held only after a late dash. */
-  beam: EnergyBeam | null = null;
-  /** Air-dashed since leaving the ground (the energy beam holds only then). */
+  /** Air-dashed since leaving the ground. */
   dashedInAir = false;
   /**
    * Arena dash rules (null in the race): no energy cost, on the ground too, this cooldown; only the
@@ -74,6 +72,8 @@ export class RacerBody {
    * the last dash started (a ground dash into the rival is a tackle).
    */
   arenaDash: { cooldown: number } | null = null;
+  /** In a rival's glitch field: no dash at all. */
+  jammed = false;
   dashLock = 0; dashFromGround = false; private airLiftUsed = false;
   constructor(private readonly colliders: THREE.Box3[], private readonly ramps: RampSurface[], private readonly pads: SpeedPad[] = []) {}
 
@@ -94,7 +94,7 @@ export class RacerBody {
 
   /** The dash would fire now (arena: not locked, off cooldown; race: airborne, energy, cooldown). */
   canDash(): boolean {
-    if (this.arenaDash) return this.dashLock <= 0 && this.dashCooldown <= 0;
+    if (this.arenaDash) return !this.jammed && this.dashLock <= 0 && this.dashCooldown <= 0;
     return !this.grounded && this.dashCooldown <= 0 && this.energy >= FEEL.airDashAbilityCost;
   }
 
@@ -167,7 +167,6 @@ export class RacerBody {
     // Horizontal movement: the shared collision rules.
     if (this.grounded) { this.dashedInAir = false; this.airLiftUsed = false; }
     if (this.dashLock > 0) this.dashLock = Math.max(0, this.dashLock - dt);
-    if (this.beam) holdBeam(this.beam, p, this.grounded, this.dashedInAir);
     this.mover.grounded = this.grounded; this.mover.coyote = this.coyote; this.mover.sliding = this.sliding;
     moveWithCollision(this.colliders, p, v, dt, this.mover, this.moved);
     this.sliding = this.mover.sliding;
@@ -261,7 +260,7 @@ for (let t = 0.05; t <= 2.0; t += 0.03) TIMES.push(t);
 
 /**
  * Middle of the widest landing window (air jump at a fixed time, dash time varied; or no dash).
- * `needDash` (the energy beam): only plans with a dash.
+ * `needDash` (the final beam): only plans with a dash.
  */
 function planSend(v: number, vy: number, gap: number, dh: number, depth: number, offset: number, needDash = false): Plan | null {
   let best: Plan | null = null, bestWidth = 0;

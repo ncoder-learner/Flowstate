@@ -23,14 +23,18 @@ Product rules (plan §3, summarized):
 
 ## Current phase
 
-**Phase 4: Setup and gear** (Phase 3 approved 2026-12-26). Built, waiting for the owner's playtest. After the run its winner picks
+**Phase 4: Setup and gear** (Phase 3 approved 2026-12-26). The owner likes it (2026-12-27); glitch field and echo were then
+boosted and the track deaths fixed, waiting for their playtest of that. After the run its winner picks
 one of four items and which zone breaks first (keys 1-4; their lead is their time, 4-10 s, untimed in a player's first
 3 fights); the other fighter gets a random leftover. Gear is F and recharges: the winner's is ready at once and takes 9 s,
 the loser's starts empty and takes 18 s. The winner also starts with 6-15% of their bar (by lead; not in ARENA PRACTICE).
 Rules and meshes in `Gear.ts`, use in ArenaFight.ts. The rival only knows `fight.seen` (stale while the player is in a
 glitch field, the echo while fooled): never hand it the player's true position. The checker holds winning the run to 8-35
-points of win rate and no item far ahead. ARENA PRACTICE gives the player the pick; the dummy swaps items with 1-4.
+points of win rate and no item far ahead. A glitch field jams the other fighter inside it (`fight.jammed`: no pulse, no dash) as well as hiding its
+owner; an echo blows up on them when pulsed, touched, or on a second F. ARENA PRACTICE gives the player the pick; the dummy swaps items with 1-4.
 Gate to Phase 5: winning the race clearly matters.
+Race falls (`hasFallen`, `gateCrossed` in RaceCourse.ts): never sent back while track is below you, and a gate counts anywhere
+on its deck. Everything drawn as track is solid, the final beam too; the race check drops and slides a runner over all of it.
 
 **Phase 3, how the fight works** (its first version was rejected: too much to read). One mission now: each fighter has three spots, one real. Only its owner sees
 the star on it. Standing on it fills your bar (40 s in all, and it hops to another spot every 3 s); a full bar wins. Fakes fill nothing but look and sound the

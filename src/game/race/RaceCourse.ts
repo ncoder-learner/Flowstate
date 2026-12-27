@@ -36,7 +36,7 @@
  */
 import * as THREE from 'three';
 import type { RampSurface } from '../Momentum';
-import type { EnergyBeam, SpeedPad } from '../MoveCollide';
+import type { SpeedPad } from '../MoveCollide';
 import type { Barrier } from './RaceLimits';
 import type { Move } from '../duel/GauntletLimits';
 import { Batch, GEO, MAT } from '../duel/GauntletCourse';
@@ -115,7 +115,9 @@ export const RACE_BUMP_RADIUS = 1.1;
 export const BEAM_WIDTH = 2.4;
 /** The big drop's bar: from BAR_BEFORE m before the lip's edge to BAR_PAST m out over the drop. */
 export const BAR_BEFORE = 2.5, BAR_PAST = 5;
-/** The energy beam decks (the final send's landing). */
+/** How far below a section's lowest surface a runner may drop before it is a fall. */
+const FALL_ROOM = 13;
+/** The glowing beam decks (the final send's landing): narrow, but as solid as any deck. */
 export const BEAM_DECK = { A: 'A_beam6', B: 'B_beam6' } as const;
 const CHANNEL_WALL_HEIGHT = 1.4, GATE_WALL_HEIGHT = 6.5;
 /** Barrier top above the surface it guards: higher than a jump plus an air jump (~5.3 m). */
@@ -347,7 +349,7 @@ function buildSideA() {
   gate('hub5', f2, o5n.sLand, o5n.yLand, f2.latC + (-HUB_HALF + PLANE + 1) / 2, (PLANE + 1 + HUB_HALF) / 2 + 0.6);
 
   // 06 FINAL SEND into the arena.
-  sectionMeta.push({ name: 'FINAL SEND', hint: 'SAFE: step down into the arena · FAST: off the lip, DASH LATE in the fall onto the narrow energy BEAM (it only holds a runner who dashed), run it into the arena' });
+  sectionMeta.push({ name: 'FINAL SEND', hint: 'SAFE: step down into the arena · FAST: off the lip, DASH LATE in the fall onto the narrow BEAM, run it into the arena' });
   const s6 = o5n.sLand + HUB_LENGTH, y6 = o5n.yLand;
   forkSign(f2, s6, y6);
   const o6 = orange('A_o6', 5, f2, 'hub5', s6, y6, { drop: 12, length: 34, gap: 64, dh: -8 }, O6_U);
@@ -385,12 +387,12 @@ function buildSideA() {
     respawn: { x: finishAlong + 6, y: arenaTop + 1.72, z: f2.latC, yaw: yawOf('x', 1) },
   };
 
-  // Void heights: 9 m under the lowest surface of the section and the hub it lands on.
+  // Void heights: FALL_ROOM under the lowest surface of the section and the hub it lands on.
   const sectionDecks = (s: number) => decks.filter(d => d.section === s);
   const sections: RaceSection[] = sectionMeta.map((m, s) => {
     const tops = [...sectionDecks(s), ...sectionDecks(s + 1).filter(d => d.kind === 'main' || d.kind === 'arena')].map(d => d.top);
     for (const r of ramps) if (r.section === s) tops.push(Math.min(r.yA, r.yB));
-    return { name: m.name, hint: m.hint, voidY: Math.min(...tops) - 9 };
+    return { name: m.name, hint: m.hint, voidY: Math.min(...tops) - FALL_ROOM };
   });
   const startPoint = point(f1, 0, 4);
   const route = [startPoint, point(f1, 0, crossNear), exitPoint, { x: finishAlong, z: f2.latC }];
@@ -454,7 +456,7 @@ function buildLayout(): RaceLayout {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const d of decks) { minX = Math.min(minX, d.x0, d.x1); maxX = Math.max(maxX, d.x0, d.x1); minZ = Math.min(minZ, d.z0, d.z1); maxZ = Math.max(maxZ, d.z0, d.z1); }
   return {
-    id: 'race-v5-bar-beam',
+    id: 'race-v6-solid-beam',
     decks, ramps, slots, walls, pads, halves: { A, B },
     arena: { x: a.arena.x, z: 0, top: a.arena.top, deck: 'arena', near: a.arena.near },
     crossing: { x: a.crossCentre.x, z: 0, deck: 'crossing' },
@@ -472,6 +474,31 @@ function mirrorGate(g: RaceGate): RaceGate {
 
 /** Built once, read by the runtime, the bot and the checker. */
 export const RACE_LAYOUT: RaceLayout = buildLayout();
+
+/**
+ * Did this step cross a gate? Anywhere on the gate's own deck counts, not only between the posts: a runner who
+ * lands wide must never miss a gate and be sent back later from solid track.
+ */
+export function gateCrossed(layout: RaceLayout, g: RaceGate, prev: { x: number; y: number; z: number }, cur: { x: number; y: number; z: number }): boolean {
+  const z = g.axis === 'z', pa = z ? prev.z : prev.x, ca = z ? cur.z : cur.x;
+  if (!((pa - g.along) * g.dir < 0 && (ca - g.along) * g.dir >= 0)) return false;
+  const t = Math.abs(pa - ca) > 1e-5 ? (g.along - pa) / (ca - pa) : 0;
+  const a = z ? prev.x : prev.z, lat = a + ((z ? cur.x : cur.z) - a) * t, y = prev.y + (cur.y - prev.y) * t;
+  const d = layout.decks.find(k => k.id === g.deck)!, l0 = z ? d.x0 : d.z0, l1 = z ? d.x1 : d.z1;
+  return lat >= Math.min(l0, l1, g.latC - g.halfWidth) - 0.6 && lat <= Math.max(l0, l1, g.latC + g.halfWidth) + 0.6 && y >= g.top + 0.6 && y <= g.top + 24;
+}
+/** Fallen for good: under the section's void height with no track left below to land on. `y` is the eye. */
+export function hasFallen(layout: RaceLayout, half: RaceHalf, gates: number, x: number, y: number, z: number): boolean {
+  if (y >= half.sections[Math.min(gates, half.sections.length - 1)].voidY) return false;
+  const feet = y - 1.7 + 0.5, pad = 0.4;
+  for (const d of layout.decks) if (d.top <= feet && x > Math.min(d.x0, d.x1) - pad && x < Math.max(d.x0, d.x1) + pad && z > Math.min(d.z0, d.z1) - pad && z < Math.max(d.z0, d.z1) + pad) return false;
+  for (const r of layout.ramps) {
+    const s = r.axis === 'z' ? z : x, l = r.axis === 'z' ? x : z;
+    if (s < Math.min(r.sA, r.sB) - pad || s > Math.max(r.sA, r.sB) + pad || l < Math.min(r.lat0, r.lat1) - pad || l > Math.max(r.lat0, r.lat1) + pad) continue;
+    if (r.yA + (r.yB - r.yA) * (s - r.sA) / (r.sB - r.sA) <= feet) return false;
+  }
+  return true;
+}
 
 export function raceRampSurface(r: RaceRamp): RampSurface {
   const s0 = Math.min(r.sA, r.sB), s1 = Math.max(r.sA, r.sB), l0 = Math.min(r.lat0, r.lat1), l1 = Math.max(r.lat0, r.lat1);
@@ -531,8 +558,6 @@ export interface RaceCourse {
   ramps: RampSurface[];
   /** Boost and launch pads the controller and the bot apply. */
   pads: SpeedPad[];
-  /** Each side's final energy beam (holds only a runner who dashed late: holdBeam). */
-  beams: Record<Side, EnergyBeam | null>;
   sky: THREE.Mesh;
   /** Recolour side A's gates so the next one reads brightest. */
   setNextGate(index: number): void;
@@ -581,7 +606,6 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
   root.name = 'FLOWSTATE_RACE';
   const colliders: THREE.Box3[] = [];
   const blockers: Record<Side, THREE.Box3[]> = { A: [], B: [] };
-  const beams: Record<Side, EnergyBeam | null> = { A: null, B: null };
   const meshes: THREE.InstancedMesh[] = [];
   const disposables: { dispose(): void }[] = [];
   const boxes = new Batch(GEO.box), cyls = new Batch(GEO.cyl);
@@ -594,8 +618,7 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
     const x = (d.x0 + d.x1) / 2, z = (d.z0 + d.z1) / 2, sx = Math.abs(d.x1 - d.x0), sz = Math.abs(d.z1 - d.z0), bottom = d.top - d.thickness;
     box3(d.x0, d.x1, bottom, d.top, d.z0, d.z1);
     if (d.id === BEAM_DECK[d.side === 'B' ? 'B' : 'A']) {
-      // The energy beam: a bright cyan bar (it holds only a late dash), no deck top, no columns.
-      beams[d.side === 'B' ? 'B' : 'A'] = { box: colliders[colliders.length - 1], top: d.top, bottom };
+      // The beam: a bright cyan bar, no deck top, no columns.
       const rivalBeam = d.side === 'B';
       boxes.add(rivalBeam ? RIVAL.edgeDim : MAT.cyan, x, d.top - 0.2, z, sx, 0.4, sz);
       if (!rivalBeam) boxes.add(MAT.orange, x, d.top + 0.012, z, sx > sz ? sx : 0.3, 0.03, sx > sz ? 0.3 : sz); // centre stripe
@@ -903,7 +926,6 @@ export function buildRaceCourse(layout: RaceLayout = RACE_LAYOUT): RaceCourse {
     collidersFor: (side: Side) => [...colliders, ...blockers[side]],
     ramps: layout.ramps.map(raceRampSurface),
     pads: layout.pads,
-    beams,
     setNextGate(next: number) {
       for (let g = 0; g <= gatesA; g++) {
         const color = g < next ? GATE_DONE : g === next ? GATE_NEXT : GATE_IDLE;

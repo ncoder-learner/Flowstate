@@ -115,8 +115,9 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 ### v1 gear (pick one; one key, F; each recharges instead of being used once)
 - **Bounce pad**: launches anyone who steps on it, the way its owner was facing.
 - **Wall**: raise one temporary barrier.
-- **Glitch field**: a zone that hides whoever stands in it from the opponent's view.
-- **Echo decoy**: spawns a ghost of you replaying your last few seconds of movement to fake an objective.
+- **Glitch field**: jams the opponent while they are inside it (no pulse, no dash) and hides its owner from outside.
+- **Echo decoy**: spawns a ghost of you replaying your last few seconds of movement to fake an objective. It blows up on
+  an opponent who hits or touches it, or when you press F again.
 
 ### Clips and streamers
 - Slow motion and a sound sting on every knock-off.

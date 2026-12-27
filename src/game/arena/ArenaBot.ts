@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import { FEEL } from '../../config';
 import type { RampSurface } from '../Momentum';
 import { RacerBody, type BotDifficulty, type RacerInput } from '../race/RaceBot';
-import { crossesBox, type GearKind, type GearState } from './Gear';
+import { GEAR, crossesBox, type GearKind, type GearState } from './Gear';
 import { NODE_RADIUS, onNode, WORK_RADIUS, type MissionView, type ObjectiveNode } from './Missions';
 import { ARENA_DASH, groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
 
@@ -102,6 +102,8 @@ export interface ArenaSense {
   core: { x: number; z: number; top: number } | null;
   pulseReady: boolean;
   /** The bot's gear if it is charged, and both fighters' gear standing in the arena ([player's, rival's]). */
+  /** In the other one's glitch field: no pulse, no dash. */
+  jammed?: boolean;
   gear?: GearKind | null; walls?: readonly [GearState, GearState];
   /** The bot's own mission and where the player's objectives stand (not which is real), or null. */
   mission: MissionView | null;
@@ -336,6 +338,7 @@ export class ArenaBot {
     return node;
   }
 
+  private flee: boolean | null = null;
   private think(sense: ArenaSense): void {
     const b = this.body, input = this.input, p = b.position, P = this.profile;
     input.jumpPress = false; input.slidePress = false; input.dash = false; input.forward = false; input.slideHeld = false;
@@ -394,10 +397,15 @@ export class ArenaBot {
       }
       if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && this.reach(sense, P.charge ?? 0.12) < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
         this.pulseDelay = P.charge ? 0 : P.reaction * 0.5;
-      if (sense.gear && sense.playerAlive && !sense.core && b.grounded) this.wantGear = this.gearMoment(sense.gear, dist, Math.abs(this.yawErr(sense.player.x, sense.player.z)), dy);
       // A sloppy fighter throws pulses from too far out and wastes the cooldown.
       else if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist > P.pulseRange + 0.5 && dist < P.pulseRange + 3.5 && this.rand() < P.sloppy * 0.5)
         this.pulseDelay = 0.05;
+      if (sense.gear && sense.playerAlive && !sense.core && b.grounded) this.wantGear = this.gearMoment(sense.gear, dist, Math.abs(this.yawErr(sense.player.x, sense.player.z)), dy);
+      // Its echo has the other one close: set it off.
+      const mine = sense.walls?.[this.side];
+      if (mine && mine.kind === 'echo' && mine.life > 0 && sense.playerAlive && Math.hypot(sense.player.x - mine.x, sense.player.z - mine.z) < GEAR.echo.blast - 1.5 && this.rand() < 0.4) this.wantGear = true;
+      // Jammed: a sharp one gets out of the field, the others fight on in it.
+      if (!sense.jammed) this.flee = null; else if (this.flee === null) this.flee = this.rand() < P.dodge;
     }
     if (this.comboTime > 0) {
       this.comboTime -= DT;
@@ -433,6 +441,10 @@ export class ArenaBot {
         if (cl > 1) { gx += cx / cl * 2.4 * P.centreBias; gz += cz / cl * 2.4 * P.centreBias; }
       }
       if (dist < 2.2) run = false;
+    }
+    if (sense.jammed && this.flee && sense.walls && !sense.core && !leave) {
+      const f = sense.walls[1 - this.side], ox = p.x - f.x, oz = p.z - f.z, ol = Math.hypot(ox, oz) || 1, ax = f.x + ox / ol * (GEAR.glitch.radius + 1.5), az = f.z + oz / ol * (GEAR.glitch.radius + 1.5);
+      if (this.ground(ax, az, sense, -0.5)) { gx = ax; gz = az; run = true; }
     }
     // Across zones: follow the ramps.
     const goalZone = this.zoneOf(gx, gz, sense);
@@ -538,7 +550,8 @@ export class ArenaBot {
       case 'pad': return dist > 3.4 && dist < 8 && facing < 0.4 && Math.abs(dy) < 1.5 && this.rand() < 0.4;
       // On its spot with the player on the way.
       case 'wall': return this.holding && dist > 4.5 && dist < 14 && facing < 0.6 && this.rand() < 0.5;
-      case 'glitch': return this.holding && dist > 5 && this.rand() < 0.5;
+      // With them coming in: they are jammed the moment they arrive.
+      case 'glitch': return dist > 2.5 && dist < (this.holding ? 9 : 6) && Math.abs(dy) < 1.5 && this.rand() < 0.5;
       case 'echo': return dist > 6 && this.rand() < 0.3;
     }
   }

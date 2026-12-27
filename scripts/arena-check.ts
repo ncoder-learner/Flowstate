@@ -127,8 +127,8 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
     let ticks = 0;
     while (f.state !== 'done' && ticks < 120 * 200) {
       if ((f.state === 'fight' || f.state === 'sudden') && f.player.alive) {
-        const sense = { ...f.sense, player: f.seen[1], gear: f.gear[0].cd <= 0 ? f.gear[0].kind : null, playerVel: f.bot.body.velocity, playerAlive: f.rival.alive, playerWindup: f.rival.windup >= 0, playerDashing: f.bot.dashAge() >= 0 && f.bot.dashAge() < 0.35, pulseReady: f.player.pulseCd <= 0 && f.player.windup < 0, mission: missionView(f, 0) };
-        me.update(DT, sense);
+        const sense = { ...f.sense, player: f.seen[1], gear: f.gear[0].cd <= 0 ? f.gear[0].kind : null, playerVel: f.bot.body.velocity, playerAlive: f.rival.alive, playerWindup: f.rival.windup >= 0, playerDashing: f.bot.dashAge() >= 0 && f.bot.dashAge() < 0.35, jammed: f.jammed[0], pulseReady: !f.jammed[0] && f.player.pulseCd <= 0 && f.player.windup < 0, mission: missionView(f, 0) };
+        me.body.jammed = f.jammed[0]; me.update(DT, sense);
       }
       updateArenaFight(f, host, DT);
       if (hits[1] && firstHit === Infinity) firstHit = f.time;
@@ -200,7 +200,7 @@ function spotChecks(fail: (m: string) => void): void {
     let t = 0;
     while (!shown && t < 120) {
       const h = f.howTo!, view: MissionState = { ...f.missions![0], real: Math.min(h.step, 1) };
-      if (f.player.alive && f.state === 'fight') me.update(DT, { ...f.sense, player: f.bot.body.position, playerVel: f.bot.body.velocity, playerAlive: h.step === 2 && f.rival.alive, playerWindup: false, playerDashing: false, pulseReady: f.player.pulseCd <= 0 && f.player.windup < 0, mission: h.step === 2 ? null : { mine: view, theirNodes: [] } });
+      if (f.player.alive && f.state === 'fight') me.update(DT, { ...f.sense, player: f.bot.body.position, playerVel: f.bot.body.velocity, playerAlive: h.step === 2 && f.rival.alive, playerWindup: false, playerDashing: false, jammed: f.jammed[0], pulseReady: !f.jammed[0] && f.player.pulseCd <= 0 && f.player.windup < 0, mission: h.step === 2 ? null : { mine: view, theirNodes: [] } });
       updateArenaFight(f, host, DT); t += DT;
     }
     return shown ? f.howTo!.total : Infinity;
@@ -242,6 +242,25 @@ function gearChecks(fail: (m: string) => void): void {
   out.push(`in the glitch field the rival ${hide.f.sense.player.x === seen ? 'loses sight of you' : 'STILL SEES YOU'}`);
   if (!hide.f.hidden[0] || hide.f.sense.player.x !== seen) fail('the rival can see into a glitch field');
   hide.pos.x += 5; hide.run(0.1); if (hide.f.hidden[0]) fail('still hidden outside the glitch field');
+  const jam = stage(3); jam.use(); jam.run(0.1); jam.f.bot.wantPulse = true; const stuck = jam.f.jammed[1] && !jam.f.jammed[0] && !jam.f.bot.body.canDash(); const mute = jam.f.sense.pulseReady; jam.pulse(); jam.run(0.3);
+  out.push(`inside it the rival ${stuck ? 'cannot pulse or dash' : 'STILL FIGHTS'}`);
+  if (!stuck || mute) fail('a glitch field must stop the other one pulsing and dashing');
+  if (jam.f.rival.heat <= 0) fail('the owner must still be able to pulse in their own glitch field');
+  jam.run(GEAR.glitch.life); if (jam.f.jammed[1]) fail('still jammed after the glitch field is gone');
+  // The echo's three ways to go off; its owner stands in the blast every time.
+  const bomb = (how: string) => {
+    const e = stage(4); e.put(9); e.run(2); e.use(); e.run(0.7); const g = e.f.gear[0];
+    e.f.bot.place(g.x, g.y, g.z - (how === 'touch' ? 0.8 : 3.5), Math.PI);
+    if (how === 'key') e.use();
+    if (how === 'pulse') { e.pos.x += 4; e.f.rival.windup = 0.01; }
+    const z = e.f.bot.body.position.z; e.run(0.4);
+    return { off: g.life <= 0, thrown: z - e.f.bot.body.position.z, safe: e.f.player.heat === 0 };
+  };
+  const key = bomb('key'), touch = bomb('touch'), hit = bomb('pulse');
+  out.push(`the echo blows them ${key.thrown.toFixed(1)} m by key, ${touch.thrown.toFixed(1)} m by touch, ${hit.thrown.toFixed(1)} m by their own pulse`);
+  if (!key.off || key.thrown < 2 || !key.safe) fail('the gear key must set the echo off and throw the rival, not its owner');
+  if (!hit.off || hit.thrown < 2) fail('pulsing the echo must set it off');
+  if (!touch.off || touch.thrown < 2) fail('running into the echo must set it off');
   const echo = stage(4); const M = echo.f.missions![0], n = M.nodes[0]; echo.pos.set(n.x, n.top + EYE, n.z); echo.run(4.2); echo.use(); echo.run(0.05); echo.pos.set(ARENA_LAYOUT.core.x, ARENA_LAYOUT.core.top + EYE, 3); const bar = M.progress; echo.run(0.5);
   out.push(`the echo ${echo.f.occupied[0] ? 'lights your spot' : 'DOES NOT LIGHT THE SPOT'}`);
   if (!echo.f.occupied[0]) fail('the echo does not light up the spot it stands on');

@@ -7,8 +7,10 @@
  * as fast, the loser's starts empty.
  *   PAD     on the floor in front of you: throws anyone who steps on it the way you were facing.
  *   WALL    a barrier in front of you: stops bodies and pulses.
- *   GLITCH  a field round you: whoever is inside cannot be seen from outside (up close they can).
- *   ECHO    a copy of you replays your last few seconds; it lights up spots like you would. A pulse pops it.
+ *   GLITCH  a field round you: the other fighter cannot pulse or dash inside it (a slide-tackle still works), and
+ *           whoever is inside cannot be seen from outside (up close they can).
+ *   ECHO    a copy of you replays your last few seconds; it lights up spots like you would. It blows up on the other
+ *           fighter when they pulse it or touch it, or when its owner presses the key again.
  * The same rules for both fighters. What each fighter may see of the other is `seen` (ArenaFight.ts).
  * Meshes are built once per fight and only shown or hidden. No lights, shared geometry and materials.
  */
@@ -20,16 +22,17 @@ export const GEAR_KINDS: readonly GearKind[] = ['pad', 'wall', 'glitch', 'echo']
 export const GEAR_TEXT: Record<GearKind, { name: string; line: string }> = {
   pad: { name: 'BOUNCE PAD', line: 'Throws whoever steps on it' },
   wall: { name: 'WALL', line: 'Blocks them and their pulses' },
-  glitch: { name: 'GLITCH FIELD', line: 'Hides you while you are inside' },
-  echo: { name: 'ECHO', line: 'A copy of you fools them' },
+  glitch: { name: 'GLITCH FIELD', line: 'Jams them inside it, hides you' },
+  echo: { name: 'ECHO', line: 'Your copy. F again blows it up' },
 };
 export const GEAR = {
   /** Seconds to recharge: the run's winner, and the loser. */
   fast: 9, slow: 18,
   pad: { life: 12, ahead: 2.6, radius: 1.5, push: 13, lift: 7, again: 1 },
   wall: { life: 6, ahead: 2.2, half: 3.5, thick: 0.3, height: 3.2 },
-  glitch: { life: 7, radius: 5.5, close: 2.6 },
-  echo: { life: 5, back: 4, rate: 30, pop: 4, fooled: 0.65 },
+  glitch: { life: 6, radius: 5.5, close: 2.6 },
+  /** `blast` reaches past a pulse's range, so whoever pops it is always caught. It arms after `arm`. */
+  echo: { life: 5, back: 4, rate: 30, pop: 4, fooled: 0.65, blast: 5.5, touch: 1.3, arm: 0.5, push: 12, lift: 5, boom: 0.4 },
 };
 /** Setup: the winner's time to pick is their lead, within these. A player's first fights are not timed. */
 export const SETUP = { min: 4, max: 10, rivalGear: 1.3, rivalZone: 2.6, reveal: 1.5 };
@@ -65,9 +68,11 @@ export interface GearState {
   trail: Float32Array; head: number; filled: number; tick: number; play: number; from: number; length: number; yaw: number;
   /** Echo: the opponent takes it for the real one. Pad: the opponent has noticed it. */
   fooled: boolean; noticed: boolean;
+  /** Echo: time left of its explosion, and where. */
+  boom: number; bx: number; by: number; bz: number;
 }
 export function newGear(): GearState {
-  return { kind: null, cd: 0, recharge: GEAR.slow, life: 0, x: 0, y: 0, z: 0, dx: 0, dz: 1, again: [0, 0], box: new THREE.Box3(), trail: new Float32Array(TRAIL * 4), head: 0, filled: 0, tick: 0, play: 0, from: 0, length: 0, yaw: 0, fooled: false, noticed: false };
+  return { kind: null, cd: 0, recharge: GEAR.slow, life: 0, x: 0, y: 0, z: 0, dx: 0, dz: 1, again: [0, 0], box: new THREE.Box3(), trail: new Float32Array(TRAIL * 4), head: 0, filled: 0, tick: 0, play: 0, from: 0, length: 0, yaw: 0, fooled: false, noticed: false, boom: 0, bx: 0, by: 0, bz: 0 };
 }
 export function recordTrail(g: GearState, x: number, feet: number, z: number, yaw: number, dt: number): void {
   // While its echo is out the recording stands still, so the copy has something to replay.
@@ -109,12 +114,13 @@ const GEO = {
   ring: new THREE.RingGeometry(GEAR.pad.radius - 0.2, GEAR.pad.radius, 32), disc: new THREE.CircleGeometry(GEAR.pad.radius - 0.2, 28), arrow,
   wall: new THREE.BoxGeometry(1, 1, 1),
   field: new THREE.CylinderGeometry(GEAR.glitch.radius, GEAR.glitch.radius, 3.4, 32, 6, true), rim: new THREE.RingGeometry(GEAR.glitch.radius - 0.16, GEAR.glitch.radius, 48),
-  body: new THREE.CapsuleGeometry(0.3, 1.0, 4, 10),
+  body: new THREE.CapsuleGeometry(0.3, 1.0, 4, 10), floor: new THREE.CircleGeometry(GEAR.glitch.radius - 0.16, 40), blast: new THREE.SphereGeometry(1, 18, 10),
 };
 const MAT = COLOR.map(color => ({
   solid: new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
   soft: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }),
   wall: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42, depthWrite: false }),
+  haze: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide }),
   field: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, wireframe: true }),
 }));
 
@@ -127,11 +133,12 @@ export function buildGearMeshes(scene: THREE.Object3D, rivalLook: THREE.Object3D
     const flat = (g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { const o = new THREE.Mesh(geo, mat); o.rotation.x = -Math.PI / 2; o.position.y = y; g.add(o); return o; };
     flat(pad, GEO.ring, m.solid, 0.09); flat(pad, GEO.disc, m.soft, 0.08); flat(pad, GEO.arrow, m.solid, 0.1);
     const slab = new THREE.Mesh(GEO.wall, m.wall), cap = new THREE.Mesh(GEO.wall, m.solid); wall.add(slab, cap);
-    const shell = new THREE.Mesh(GEO.field, m.field); shell.position.y = 1.7; field.add(shell); flat(field, GEO.rim, m.solid, 0.09);
+    const shell = new THREE.Mesh(GEO.field, m.field); shell.position.y = 1.7; field.add(shell); flat(field, GEO.rim, m.solid, 0.09); flat(field, GEO.floor, m.haze, 0.07);
+    const blast = new THREE.Group(); blast.add(new THREE.Mesh(GEO.blast, m.soft), new THREE.Mesh(GEO.blast, m.field));
     let echo: THREE.Object3D;
     if (who === 1) echo = rivalLook.clone(); else { echo = new THREE.Group(); echo.add(new THREE.Mesh(GEO.body, m.wall)); }
-    for (const o of [pad, wall, field, echo]) { o.visible = false; root.add(o); }
-    return { pad, wall, slab, cap, field, shell, echo };
+    for (const o of [pad, wall, field, echo, blast]) { o.visible = false; root.add(o); }
+    return { pad, wall, slab, cap, field, shell, echo, blast };
   });
   return {
     sync(gear, clock) {
@@ -144,6 +151,8 @@ export function buildGearMeshes(scene: THREE.Object3D, rivalLook: THREE.Object3D
           s.slab.position.set(g.x, b.min.y + h / 2, g.z); s.slab.scale.set(w, h, d); s.cap.position.set(g.x, b.min.y + h, g.z); s.cap.scale.set(w + 0.06, 0.12, d + 0.06);
         }
         if (s.field.visible) { s.field.position.set(g.x, g.y, g.z); s.shell.rotation.y = Math.floor(clock * 12) * 0.7; }
+        s.blast.visible = g.boom > 0;
+        if (s.blast.visible) { const k = 1 - g.boom / GEAR.echo.boom; s.blast.position.set(g.bx, g.by + 0.9, g.bz); s.blast.scale.setScalar(0.5 + (GEAR.echo.blast - 0.5) * (1 - (1 - k) * (1 - k))); }
         if (s.echo.visible) { s.echo.position.set(g.x, g.y + 0.82, g.z); s.echo.rotation.set(0, g.yaw, 0); }
       }
     },

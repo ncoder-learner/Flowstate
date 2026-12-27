@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GauntletAbilityState, GauntletHost, GauntletHudText } from '../duel/GauntletRun';
 import { GauntletFx, getGauntletEnvironment, makeLabel, tickFxClock } from '../duel/GauntletVisuals';
-import { buildRaceCourse, RACE_BUMP_RADIUS, RACE_LAYOUT, type RaceCourse, type RaceGate, type RaceHalf } from './RaceCourse';
+import { gateCrossed, hasFallen, buildRaceCourse, RACE_BUMP_RADIUS, RACE_LAYOUT, type RaceCourse, type RaceHalf } from './RaceCourse';
 import { RaceBot, type BotDifficulty } from './RaceBot';
 import { MAT } from '../duel/GauntletCourse';
 import { buildArenaCourse, type ArenaCourse } from '../arena/ArenaCourse';
@@ -92,7 +92,6 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
   host.placePlayer(start, A.start.yaw);
   if (host.pads) for (const p of course.pads) host.pads.push(p);
   const bot = new RaceBot(course.layout, B, difficulty, [...course.collidersFor('B'), ...arena.boxes], [...course.ramps, ...arena.ramps], course.pads, Math.floor(Math.random() * 1e6) + 1);
-  bot.body.beam = course.beams.B;
   // Rival runner: crimson capsule, visor, halo, name tag.
   const rivalMesh = new THREE.Group();
   const rivalBody = new THREE.Mesh(rivalGeometry.body, rivalMaterial.body);
@@ -156,15 +155,6 @@ function syncRival(run: RaceRun): void {
   run.rivalBody.position.y = b.sliding ? -0.3 : 0;
 }
 
-/** Signed crossing of a gate plane between two points (-1 if not crossed this step). */
-function crossed(g: RaceGate, prev: THREE.Vector3, cur: THREE.Vector3): boolean {
-  const pa = g.axis === 'z' ? prev.z : prev.x, ca = g.axis === 'z' ? cur.z : cur.x;
-  if (!((pa - g.along) * g.dir < 0 && (ca - g.along) * g.dir >= 0)) return false;
-  const t = Math.abs(pa - ca) > 1e-5 ? (g.along - pa) / (ca - pa) : 0;
-  const lat = THREE.MathUtils.lerp(g.axis === 'z' ? prev.x : prev.z, g.axis === 'z' ? cur.x : cur.z, t), y = THREE.MathUtils.lerp(prev.y, cur.y, t);
-  return Math.abs(lat - g.latC) <= g.halfWidth && y >= g.top + 0.6 && y <= g.top + 24;
-}
-
 /** 0..1 progress along a half's centre line (closest point). */
 function progressOf(half: RaceHalf, p: THREE.Vector3, total: number): number {
   let best = Infinity, bestAt = 0, acc = 0;
@@ -187,15 +177,18 @@ const ROUTE_LENGTH = routeLength(RACE_LAYOUT.halves.A);
 function advanceRunner(run: RaceRun, r: RaceRunner, half: RaceHalf, pos: THREE.Vector3, isPlayer: boolean, host: GauntletHost): void {
   if (r.finished) return;
   if (r.gates < half.gates.length) {
-    if (crossed(half.gates[r.gates], r.previous, pos)) {
-      r.gates++;
+    // The next gate, or a later one: whoever got there by track is there.
+    let at = r.gates;
+    while (at < half.gates.length && !gateCrossed(run.course.layout, half.gates[at], r.previous, pos)) at++;
+    if (at < half.gates.length) {
+      r.gates = at + 1;
       if (isPlayer) {
         run.course.setNextGate(r.gates);
         host.note('GATE ' + r.gates + ' / ' + half.gates.length + ' // ' + run.time.toFixed(2) + 's' + leadText(run));
         host.sound(690 + r.gates * 95, .13, 'sine', .055);
       }
     }
-  } else if (crossed(half.finish, r.previous, pos)) {
+  } else if (gateCrossed(run.course.layout, half.finish, r.previous, pos)) {
     r.finished = true; r.time = run.time;
     const first = !(isPlayer ? run.rival.finished : run.player.finished);
     if (isPlayer) {
@@ -292,7 +285,7 @@ function fastForwardRival(run: RaceRun, host: GauntletHost): void {
     run.time += step;
     run.bot.update(step);
     const bp = run.bot.body.position;
-    if (bp.y < B.sections[Math.min(run.rival.gates, B.sections.length - 1)].voidY) {
+    if (hasFallen(run.course.layout, B, run.rival.gates, bp.x, bp.y, bp.z)) {
       run.rival.respawns++; run.bot.respawnAt(run.rival.gates); run.bot.frozen = RESPAWN_FREEZE; run.rival.previous.copy(bp);
     }
     advanceRunner(run, run.rival, B, bp, false, host);
@@ -335,7 +328,7 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
   // Rival: physics + brain, void respawn, gates.
   if (!run.rival.finished) run.bot.update(dt);
   const bp = run.bot.body.position;
-  if (!run.rival.finished && bp.y < B.sections[Math.min(run.rival.gates, B.sections.length - 1)].voidY) {
+  if (!run.rival.finished && hasFallen(run.course.layout, B, run.rival.gates, bp.x, bp.y, bp.z)) {
     run.rival.respawns++;
     run.bot.respawnAt(run.rival.gates);
     run.bot.frozen = RESPAWN_FREEZE;
@@ -344,7 +337,7 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
   }
   advanceRunner(run, run.rival, B, bp, false, host);
   // Player: void respawn at the last gate, frozen briefly.
-  if (!run.player.finished && pos.y < A.sections[Math.min(run.player.gates, A.sections.length - 1)].voidY) {
+  if (!run.player.finished && hasFallen(run.course.layout, A, run.player.gates, pos.x, pos.y, pos.z)) {
     const g = run.player.gates > 0 ? A.gates[run.player.gates - 1] : null;
     host.placePlayer(g ? new THREE.Vector3(g.respawn.x, g.respawn.y, g.respawn.z) : new THREE.Vector3(A.start.x, A.start.top + 1.72, A.start.z), g ? g.respawn.yaw : A.start.yaw);
     run.player.respawns++;

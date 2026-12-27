@@ -46,21 +46,6 @@ export function jumpRoom(boxes: readonly THREE.Box3[], p: THREE.Vector3, low: bo
   return !bodyHits(boxes, p.x, p.y + 0.3, p.z, low);
 }
 
-/**
- * The race's final energy beam: it holds only a runner who has air-dashed since leaving the
- * ground (the dash is needed at any speed), or one already standing on it. Its collider is
- * moved far below while it would not hold, so a runner without the dash drops through.
- */
-export interface EnergyBeam { box: THREE.Box3; top: number; bottom: number }
-export function holdBeam(beam: EnergyBeam, p: THREE.Vector3, grounded: boolean, dashedInAir: boolean): boolean {
-  const b = beam.box, r = BODY.radius;
-  const within = p.x > b.min.x - r && p.x < b.max.x + r && p.z > b.min.z - r && p.z < b.max.z + r;
-  const standing = grounded && within && Math.abs(p.y - BODY.eye - beam.top) < 0.1;
-  const solid = dashedInAir || standing;
-  if (solid) { b.min.y = beam.bottom; b.max.y = beam.top; } else { b.min.y = -1e6 - 1; b.max.y = -1e6; }
-  return solid;
-}
-
 /** Standing up here would hit something (a slot overhead): the slide must go on. */
 export function standBlocked(boxes: readonly THREE.Box3[], p: THREE.Vector3): boolean {
   return bodyHits(boxes, p.x, p.y, p.z, false) && !bodyHits(boxes, p.x, p.y, p.z, true);
