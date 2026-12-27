@@ -99,6 +99,7 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 ### 5. The Reveal
 - Shows where both real stars were, with a replay of each player's key moments labeled FAKE and REAL.
 - Shows who stole progress, knock-offs, and the winning moment. Then the next round or a rematch.
+- As built (Phase 5): up to three clips, the winning moment last, about 10 s in all, any key skips; then the result and REMATCH (Enter).
 
 ### Mission numbers
 - Attacking must always pay (Neal, 2026-12-26: "you kinda just stand there, almost no reason to attack"):

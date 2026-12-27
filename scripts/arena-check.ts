@@ -28,6 +28,7 @@ import { ArenaBot, FIGHT_PROFILES, RIVAL_LEVELS, RIVAL_LEVELS_DOWN, type FightPr
 import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaFight, type ArenaHost, missionView } from '../src/game/arena/ArenaFight';
 import { BEACON, dealMissions, KNOCK_OFF, MISSION_KINDS, moveObjectives, STEAL, type MissionKind, type MissionState } from '../src/game/arena/Missions';
 import { breakTimes, BREAK_CHOICES, GEAR, GEAR_KINDS } from '../src/game/arena/Gear';
+import { pickMoments, standing } from '../src/game/arena/Reveal';
 import { ARENA_DASH, ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
 import { RACE_LAYOUT } from '../src/game/race/RaceCourse';
 import { bodyHits } from '../src/game/MoveCollide';
@@ -98,6 +99,8 @@ function knockRecover(layout: ArenaLayout, x: number, z: number, dx: number, dz:
 }
 
 /** One fight, a DECENT stand-in for the player. */
+/** Set to watch a finished fight before its course goes. */
+let onDone: ((f: ArenaFight, host: ArenaHost) => void) | null = null;
 export function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfile = DECENT, missions: { player?: MissionKind; rival?: MissionKind } = {}, level = 0, setup: { winner: 0 | 1; lead: number; gear?: number } | null = { winner: (Math.floor(seed / 95028) % 2) as 0 | 1, lead: 5 }) {
   let s = seed;
   const realRandom = Math.random;
@@ -137,6 +140,7 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
       ticks++;
     }
     quiet = Math.max(quiet, f.time - lastHit);
+    onDone?.(f, host);
     return { gear: f.gear.map(g => g.kind), setup: f.setup, quiet, near: near / Math.max(1, f.time), hits, kinds, time: f.time, sudden: f.sudden > 0, progress: f.missions!.map(m => m.progress), stolen: f.missions!.map(m => m.stolen), decoy: f.missions!.map(m => m.decoyTime), done: f.state === 'done', winner: f.winner, reason: f.winReason, firstHit, score: [f.player.score, f.rival.score], falls: [f.player.falls, f.rival.falls], selfDestructs };
   } finally { Math.random = realRandom; }
 }
@@ -266,6 +270,38 @@ function gearChecks(fail: (m: string) => void): void {
   if (!echo.f.occupied[0]) fail('the echo does not light up the spot it stands on');
   if (M.progress !== bar) fail('an echo must not fill the bar');
   console.log('  gear: ' + out.join(' · ') + ' · any zone can break first');
+}
+
+/** Phase 5: every fight gives a reveal that is short, ends on the winning moment, and tells the truth about REAL and FAKE. */
+function revealChecks(fail: (m: string) => void): void {
+  const N = 60, lengths: number[] = [], kinds: Record<string, number> = {}; let clips = 0, one = 0;
+  for (let i = 0; i < N; i++) {
+    onDone = (f, host) => {
+      const r = f.record!, m = pickMoments(r, f.winner || 'draw', f.winReason), M = f.missions!;
+      if (f.reveal) fail('the reveal started before the fight was over');
+      if (!m.length || m[m.length - 1].kind !== 'final' || (m[m.length - 1].to !== r.count - 1 && m[m.length - 1].key !== r.knocks[r.knocks.length - 1]?.hit)) fail(`fight ${i}: the reveal does not end on the winning moment`);
+      for (let k = 0; k < m.length; k++) {
+        kinds[m[k].kind] = (kinds[m[k].kind] ?? 0) + 1; clips++;
+        if (m[k].key >= 0 && (m[k].key < m[k].from || m[k].key > m[k].to)) fail(`fight ${i}: ${m[k].line}: the clip misses the hit`);
+        if (k && m[k].from < m[k - 1].to) fail(`fight ${i}: clips overlap`);
+        const on = new Set<string>(); for (let s = Math.max(0, (m[k].key < 0 ? m[k].from : m[k].key - 30)); s <= (m[k].key < 0 ? m[k].to : m[k].key); s++) on.add(standing(r, s, m[k].who));
+        if (m[k].kind === 'steal' && !on.has('real')) fail(`fight ${i}: a steal from someone who was not on their real spot`);
+        if ((m[k].kind === 'fooled' || m[k].kind === 'bluff') && !on.has('fake')) fail(`fight ${i}: ${m[k].line}, but they stood on no fake`);
+      }
+      if (m.length === 1) one++;
+      const steals = r.knocks.reduce((a, k) => a + k.stolen, 0); if (Math.abs(steals - M[0].stolen - M[1].stolen) > 1e-6) fail(`fight ${i}: the recording misses a steal`);
+      if (r.knocks.length !== f.player.falls + f.rival.falls) fail(`fight ${i}: the recording misses a knock-off`);
+      let shown = 0, t = 0; host.showResult = () => { shown++; };
+      for (; t < 30 && !shown; t += DT) updateArenaFight(f, host, DT);
+      if (!shown) fail(`fight ${i}: the result never comes`); lengths.push(t);
+      for (let s = 0; s < 1; s += DT) updateArenaFight(f, host, DT); if (shown > 1) fail('the result shows twice');
+    };
+    simFight('normal', (17 + i * 12) * 7919, i % 2 ? ATTACKER : DECENT);
+  }
+  onDone = null; lengths.sort((a, b) => a - b);
+  console.log(`  reveal: ${N} fights, ${(clips / N).toFixed(1)} clips each (${Object.entries(kinds).map(([k, n]) => k + ' ' + n).join(', ')}) · win to result ${lengths[0].toFixed(1)}-${lengths[N - 1].toFixed(1)} s, median ${lengths[N >> 1].toFixed(1)}`);
+  if (lengths[N - 1] > 14 || lengths[N >> 1] < 6) fail('the reveal should take about 10 s');
+  if (one > N * 0.1) fail('too many reveals show only the win');
 }
 
 /** The check in parts that do not depend on each other, so they can run side by side (scripts/check-gauntlet.mjs). */
@@ -453,6 +489,7 @@ export function runArenaCheck(part?: ArenaPart): boolean {
   }
   spotChecks(fail);
   gearChecks(fail);
+  revealChecks(fail);
   }
   // Bot against bot. Normal gets more fights: its length is a gate.
   const E = Number(process.env.ARENA_N) || 100, count = (d: BotDifficulty) => d === 'normal' ? E * 3 : E;

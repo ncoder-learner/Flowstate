@@ -413,7 +413,7 @@ export function raceOutcome(run: RaceRun): RaceOutcome {
 export interface RaceBarState extends ArenaBarOut { cue: RaceCue }
 export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
   if (run.fight) { arenaBar(run.fight, out); out.cue = ''; return out; }
-  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false; out.star.on = false; out.alarm = ''; out.heat = 0; out.setup.on = false; out.gear.name = '';
+  out.you = run.player.progress; out.rival = run.rival.progress; out.cue = run.cue; out.prompt = ''; out.promptHot = false; out.card = false; out.star.on = false; out.alarm = ''; out.heat = 0; out.setup.on = false; out.gear.name = ''; out.reveal.line = '';
   out.count = run.state === 'ready' ? 'CLICK TO START' : run.state === 'countdown' ? String(Math.max(1, Math.ceil(run.countdown))) : run.state === 'racing' && run.time < 0.8 ? 'GO' : '';
   out.goal = run.state === 'ready' || run.state === 'countdown' || (run.state === 'racing' && run.time < 1.5) ? 'BEAT YOUR RIVAL TO THE ARENA' : '';
   out.sub = out.goal ? MISSION_INTRO : '';

@@ -479,3 +479,11 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .setup-card.picked{border-color:#ffe37a;box-shadow:0 0 26px rgba(255,227,122,.6)}
 .setup-panel.rival .setup-card.picked{border-color:#ff3d6e;box-shadow:0 0 26px rgba(255,61,110,.8)}
 @media(max-width:700px){.setup-cards{grid-template-columns:repeat(2,1fr)}}
+/* The reveal: letterbox, one caption, nothing else. */
+.hud.reveal:before,.hud.reveal:after{content:"";position:absolute;left:0;right:0;height:9vh;background:#04060b;z-index:3}
+.hud.reveal:before{top:0}.hud.reveal:after{bottom:0}
+.hud.reveal .arena-pulse,.hud.reveal .arena-dash,.hud.reveal .fight-panel,.hud.reveal .crosshair,.hud.reveal .race-goal,.hud.reveal .arena-prompt,.hud.reveal .heat-vignette,.hud.reveal .speed-vignette,body.in-reveal #hint{display:none!important}
+.reveal-cap{position:absolute;left:0;right:0;bottom:12vh;z-index:4;text-align:center;text-shadow:0 4px 18px #000}
+.reveal-cap b{display:block;font:800 clamp(30px,5vw,60px)/1 'Barlow Condensed',sans-serif;color:#fff;letter-spacing:.03em}
+.reveal-cap.final b{color:#ffe07a}
+.reveal-cap span{display:block;margin-top:10px;font-size:12px;letter-spacing:.16em;color:#c3ced8}

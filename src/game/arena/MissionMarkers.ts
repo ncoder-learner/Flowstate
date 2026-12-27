@@ -40,6 +40,9 @@ const STAR = {
 };
 const BEAM = { fake: 6, rival: 4, star: 22 }, STAR_HEIGHT = 5, STAR_SIZE = 1.5, STAR_ON_SCREEN = 0.055, MOVE_TIME = 0.9, HOP_TIME = 0.45;
 
+/** The spots' look, for the reveal's own copies. */
+export const SPOT_LOOK = { GEO, MAT, STAR };
+
 export interface MissionMarkers {
   /** A spot moved: its marker flies over. */
   moved(n: ObjectiveNode): void;

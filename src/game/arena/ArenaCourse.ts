@@ -59,6 +59,8 @@ export interface ArenaCourse {
   update(dt: number): void;
   /** Start a zone falling (its group drops and fades out). */
   drop(zone: ZoneId): void;
+  /** The reveal: a zone back in place as it was, or gone. */
+  stand(zone: ZoneId, on: boolean): void;
   dispose(): void;
 }
 
@@ -184,6 +186,7 @@ export function buildArenaCourse(layout: ArenaLayout = ARENA_LAYOUT): ArenaCours
       else m.color.copy(base);
     },
     drop(zone) { if (!falling.has(zone)) falling.set(zone, { t: 0, v: 0 }); },
+    stand(zone, on) { const g = groups.get(zone)!; falling.delete(zone); g.visible = on; g.position.y = 0; g.rotation.z = 0; },
     update(dt) {
       for (const [id, f] of falling) {
         const g = groups.get(id)!;
