@@ -10,6 +10,7 @@ import { getTrialMedal, loadTrialBest, loadTrialSplits, saveTrialSplits, saveTri
 import { applyPad, bodyHits, holdBeam, jumpRoom, moveWithCollision, padUnder, standBlocked, type MoveResult, type MoverState, type SpeedPad } from './game/MoveCollide';
 import { disposeRaceRun, raceBar, raceHud, raceSection, skipToArena, startRaceRun, updateRaceRun, type ArenaKind, type RaceBarState, type RaceRun } from './game/race/RaceRun';
 import { PULSE, type ArenaHost } from './game/arena/ArenaFight';
+import { RIVAL_LEVELS, RIVAL_LEVELS_DOWN } from './game/arena/ArenaBot';
 import { ARENA_DASH, arenaDashVelocity } from './game/arena/ArenaLayout';
 import { BOT_DIFFICULTIES, type BotDifficulty } from './game/race/RaceBot';
 import { disposeGauntletRun, gauntletDashFx, gauntletPerfectFx, gauntletHud, gauntletSectionIndex, startGauntletRun, updateGauntletRun, type GauntletAbilityState, type GauntletHost, type GauntletHudText, type GauntletResult, type GauntletRun } from './game/duel/GauntletRun';
@@ -142,7 +143,10 @@ const raceBarState:RaceBarState={place:'',you:0,rival:0,count:'',meta:'',cue:'',
 // New keys (nothing old is touched): fights started, and whether HOW TO PLAY was offered.
 const FIGHTS_KEY='flowstate-showdown-fights-v1',HOWTO_KEY='flowstate-showdown-howto-v1';
 let fightsPlayed=(()=>{try{return Number(localStorage.getItem(FIGHTS_KEY))||0;}catch{return 0;}})(),howToOffered=(()=>{try{return !!localStorage.getItem(HOWTO_KEY);}catch{return false;}})();
-const SHOWDOWN_DIFFICULTY_KEY='flowstate-showdown-difficulty-v1';
+const SHOWDOWN_DIFFICULTY_KEY='flowstate-showdown-difficulty-v1',RIVAL_LEVEL_KEY='flowstate-showdown-rival-level-v1';
+/** How far the arena rival has stepped up (wins) or down (losses), for each difficulty. */
+const rivalLevels:Record<string,number>=(()=>{try{const v=JSON.parse(localStorage.getItem(RIVAL_LEVEL_KEY)||'{}');return v&&typeof v==='object'?v:{};}catch{return {};}})();
+const rivalLevelNow=()=>Math.max(-RIVAL_LEVELS_DOWN,Math.min(RIVAL_LEVELS,Math.round(Number(rivalLevels[showdownDifficulty])||0)));
 let showdownDifficulty:BotDifficulty=(()=>{const d=localStorage.getItem(SHOWDOWN_DIFFICULTY_KEY) as BotDifficulty|null;return d&&BOT_DIFFICULTIES.includes(d)?d:'normal';})();
 let sprintOn=true,vrSlide=false,vrSprintPrev=false;
 // Perfect landing: time since the last Jump/Slide press, the late-press grace after touchdown, air time.
@@ -831,7 +835,7 @@ function startGauntlet(){
  $('#trial-route').textContent='GAUNTLET';$('#trial-best').textContent=gauntlet.bestTime>0?gauntlet.bestTime.toFixed(2)+'s':'—';mode='trial';gauntletRun=true;ui('trial');note('PASS 4 CYAN GATES // REACH THE FINISH ARCH // CYAN = SAFE · ORANGE = FAST');updateObjective();
 }
 // Showdown, Phase 1: The Run. Same reset as the Gauntlet, then the mirrored race against a bot.
-const raceHost:ArenaHost=Object.assign(Object.create(gauntletHost) as GauntletHost,{keyPressed(){const k=arenaKey;arenaKey=false;return k;},fightsPlayed:()=>fightsPlayed,countFight(){fightsPlayed++;try{localStorage.setItem(FIGHTS_KEY,String(fightsPlayed));}catch{/* storage blocked */}},showResult(r:GauntletResult){resultLabels(true);gauntletHost.showResult(r);},
+const raceHost:ArenaHost=Object.assign(Object.create(gauntletHost) as GauntletHost,{keyPressed(){const k=arenaKey;arenaKey=false;return k;},rivalLevel:rivalLevelNow,fightOver(won:boolean){rivalLevels[showdownDifficulty]=Math.max(-RIVAL_LEVELS_DOWN,Math.min(RIVAL_LEVELS,rivalLevelNow()+(won?1:-1)));try{localStorage.setItem(RIVAL_LEVEL_KEY,JSON.stringify(rivalLevels));}catch{/* storage blocked */}},fightsPlayed:()=>fightsPlayed,countFight(){fightsPlayed++;try{localStorage.setItem(FIGHTS_KEY,String(fightsPlayed));}catch{/* storage blocked */}},showResult(r:GauntletResult){resultLabels(true);gauntletHost.showResult(r);},
  pulsePressed(){const q=arenaPulseQueued;arenaPulseQueued=false;return q;},isSliding:()=>sliding,dashAge:()=>airDashCarry>0?FEEL.airDashCarryTime-airDashCarry:-1,dashFromGround:()=>dashFromGround,dashReady:()=>playerDashLock<=0&&airDashCooldown<=0,
  stun(t:number,lock=0){playerStun=Math.max(playerStun,t);if(lock>0){playerDashLock=Math.max(playerDashLock,lock);dashFlash=.9;dashFlashText='HIT // DASH + DOUBLE JUMP LOCKED '+lock.toFixed(2)+' S';dashQueue=0;}},slowMo(t:number){slowMotionRemaining=Math.max(slowMotionRemaining,t);},hitstop(t:number){hitstopRemaining=Math.max(hitstopRemaining,t);}});
 function resultLabels(isRace:boolean){const fight=!!(isRace&&race?.fight),howTo=!!(isRace&&race?.fight?.howTo),timeLabel=document.getElementById('trial-time-label');if(timeLabel)timeLabel.textContent=fight?'KNOCK-OFFS':'YOUR TIME';const best=document.getElementById('trial-best-label'),cp=document.getElementById('trial-cp-label'),cpValue=document.getElementById('trial-cp'),eyebrow=document.getElementById('trial-eyebrow');if(best)best.textContent=fight?'THE RUN':isRace?'RIVAL TIME':'PERSONAL BEST';if(cp)cp.textContent=isRace?'RIVAL':'CHECKPOINTS';if(cpValue)cpValue.textContent=isRace&&race?race.difficulty.toUpperCase():'3 / 3';if(eyebrow)eyebrow.textContent=fight?'SHOWDOWN // THE ARENA':isRace?'SHOWDOWN // THE RUN':'MOVEMENT TRIAL // ROUTE COMPLETE';const retry=document.querySelector('#trial-result [data-action="retry-trial"]');document.querySelector('#trial-result .statgrid')?.classList.toggle('hidden',howTo);if(howTo&&eyebrow)eyebrow.textContent='HOW TO PLAY // DONE';if(retry)retry.innerHTML=howTo?(afterHowTo==='practice'?'START THE FIGHT':'START A SHOWDOWN')+' <span>→</span>':isRace?'REMATCH <span>↻</span>':'RUN IT AGAIN <span>↻</span>';}

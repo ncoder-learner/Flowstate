@@ -166,3 +166,7 @@ Do one phase at a time. At the end of each phase, stop, report, and wait for Nea
 - Third playtest (2026-12-26): "much better but still a little bland", Normal too weak, and no way to tell if the rival
   is getting anywhere. The rival's bar is now on the HUD (updated when it leaves a spot, so fakes still work), heat is
   visible on both fighters, and hits in a row land harder.
+- Fourth playtest (2026-12-26): "still pretty boring and easy". Measured: the two fighters were near each other only a
+  third of the time, with 12 s stretches without a hit, and a sharp attacker beat Normal about 88% of the time. Now the whole fight
+  moves from zone to zone together, landed pulses recharge fast, attacks can be countered, knock-offs are quicker and
+  more frequent, and the rival gets sharper with every win. Tuning numbers alone did not fix boredom: measure the dead time.

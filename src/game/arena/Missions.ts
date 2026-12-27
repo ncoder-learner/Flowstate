@@ -11,9 +11,9 @@
  * KNOCK-OFFS: every knock-off by a hit fills KNOCK_OFF of your bar.
  * STEALING: knock the rival off while they stand on their real spot and up to STEAL.share of a bar
  * moves from theirs to yours (never more than they have).
- * MOVING: when a zone breaks, its spots move to a surviving zone and the bar is kept; the CORE never
- * breaks and has room for all six, so no star can become impossible.
- * FAIRNESS: the rival's spots are the player's reflected across z = 0, like the arena.
+ * MOVING: all six spots share one zone and move together every MOVE_EVERY s, and before their zone breaks;
+ * the bars are kept. The CORE never breaks, so no star can become impossible.
+ * FAIRNESS: the two rows of spots mirror each other across the middle of the zone.
  *
  * An ObjectiveNode has no "real" flag on purpose: the bot is handed the player's nodes and nothing
  * else (see MissionView), so it cannot read which one is real; it guesses from movement.
@@ -21,7 +21,7 @@
  * SWITCHED OFF (owner decision, 2026-12-26: one mission only): High Ground, Ring Out, Courier and
  * Puppet. Their code stays, but dealMissions only draws from ACTIVE_KINDS.
  */
-import type { ArenaLayout, ArenaZone, ZoneId } from './ArenaLayout';
+import type { ArenaLayout, ZoneId } from './ArenaLayout';
 
 export type MissionKind = 'beacon' | 'high' | 'ringout' | 'courier' | 'puppet';
 export const MISSION_KINDS: readonly MissionKind[] = ['beacon', 'high', 'ringout', 'courier', 'puppet'];
@@ -40,11 +40,11 @@ export const NODE_RADIUS = 2.2;
 /** The bot counts the player as "at" a spot within this. */
 export const WORK_RADIUS = 4.5;
 /** Share of a whole bar stolen by knocking the rival off their real spot. */
-export const STEAL = { share: 0.35 };
+export const STEAL = { share: 0.2 };
 /** Share of a bar gained by any knock-off. */
-export const KNOCK_OFF = { share: 0.45 };
+export const KNOCK_OFF = { share: 0.3 };
 /** Seconds on the star for a full bar, and before the star hops to another of the owner's spots. */
-export const BEACON = { seconds: 30, hop: 3 };
+export const BEACON = { seconds: 40, hop: 3 };
 export const HIGH = { seconds: 24, radius: 3 };
 export const RINGOUT = { count: 3 };
 export const COURIER = { count: 2, pickup: 2.5, deliver: 0.6, radius: 2.2 };
@@ -72,60 +72,45 @@ export interface MissionView { readonly mine: MissionState; readonly theirNodes:
 export interface MissionActor { x: number; y: number; z: number; alive: boolean }
 export type MissionEvent = 'hop' | 'pickup' | 'deliver' | 'touch' | 'complete' | '';
 
-type Slot = { zone: ZoneId; x: number; z: number };
-/** An objective place, from the player's side; `mirror` gives the rival's. */
-type Place = 'landing' | 'home' | 'away' | 'core' | 'spire';
-const PLACES: readonly Place[] = ['landing', 'home', 'away', 'core', 'spire'];
-const CORE_SLOTS = [5.5, -5.5, 0];
-
-function slotFor(L: ArenaLayout, place: Place, owner: 0 | 1, n = 0): Slot {
-  const Z = (id: ZoneId) => L.zones.find(z => z.id === id)!, side = owner === 0 ? -1 : 1;
-  const cx = (z: ArenaZone) => (z.x0 + z.x1) / 2, cz = (z: ArenaZone) => (z.z0 + z.z1) / 2;
-  if (place === 'landing') { const z = Z('landing'); return { zone: 'landing', x: cx(z) + 3, z: side * 27 }; }
-  if (place === 'core') { const z = Z('core'); return { zone: 'core', x: cx(z) + CORE_SLOTS[n % 3], z: side * 4.6 }; }
-  if (place === 'spire') { const z = Z('spire'); return { zone: 'spire', x: cx(z) - 1, z: side * 3.4 }; }
-  // Home is the terrace the owner starts on; away is the other one. Two owners never share a spot.
-  const id: ZoneId = (place === 'home') === (owner === 0) ? 'south' : 'north', z = Z(id);
-  // Near the outer edge, like every spot: a hit there is a real threat.
-  return { zone: id, x: cx(z) + (place === 'home' ? -6 : 6), z: id === 'south' ? z.z0 + 3 : z.z1 - 3 };
+/**
+ * All six spots stand in one zone, the player's three on one side and the rival's facing them, so the fight is
+ * always in one place. Every MOVE_EVERY s (or when the zone starts to break) they all fly to another zone.
+ * The spire is too small for six, and the landing is a long jog from the rest.
+ */
+export const GROUP_ZONES: readonly ZoneId[] = ['core', 'north', 'south'];
+export const MOVE_EVERY = 12;
+const ROW: Partial<Record<ZoneId, number>> = { core: 5.2 };
+export function placeGroup(L: ArenaLayout, missions: readonly MissionState[], id: ZoneId): void {
+  const z = L.zones.find(q => q.id === id)!, cx = (z.x0 + z.x1) / 2, cz = (z.z0 + z.z1) / 2, gap = ROW[id] ?? 6.5;
+  for (const m of missions) for (const n of m.nodes) {
+    n.zone = id; n.top = z.top; n.x = cx + (n.index - 1) * gap; n.z = cz + (n.owner === 0 ? -1 : 1) * 3.4;
+  }
+}
+/** Where the fight goes next: a standing zone that is not about to break, never the one it is in. */
+export function nextGroupZone(now: ZoneId, broken: ReadonlySet<ZoneId>, warn: ReadonlySet<ZoneId>, rand: () => number): ZoneId {
+  const open = GROUP_ZONES.filter(z => z !== now && !broken.has(z) && !warn.has(z));
+  return open.length ? open[Math.min(open.length - 1, Math.floor(rand() * open.length))] : 'core';
 }
 
 /** Deal both missions. Both fighters get the same three places (mirrored); the kinds and the real one are drawn apart. */
 export function dealMissions(L: ArenaLayout, rand: () => number, force: { player?: MissionKind; rival?: MissionKind } = {}): [MissionState, MissionState] {
   const pick = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
-  const high = pick(['core', 'spire'] as const), rest = PLACES.filter(p => p !== high), places: Place[] = [high];
-  while (places.length < 3) { const p = pick(rest); if (!places.includes(p)) places.push(p); }
-  // Shuffled, so the order says nothing.
-  for (let i = 2; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [places[i], places[j]] = [places[j], places[i]]; }
   const make = (owner: 0 | 1, forced?: MissionKind): MissionState => {
     const kind = forced ?? pick(ACTIVE_KINDS);
-    // High Ground needs height; a Courier starting at the centre would have nothing to carry; Ring Out
-    // needs a zone the rival has business in too: both have a node there, the busiest one first.
-    const ringPlace: Place = places.includes('core') ? 'core' : places.includes('landing') ? 'landing' : 'spire';
-    const fits = places.map((p, i) => ({ p, i })).filter(({ p }) => kind === 'high' ? p === 'core' || p === 'spire' : kind === 'courier' ? p !== 'core' : kind === 'ringout' ? p === ringPlace : true);
-    const nodes = places.map((p, index): ObjectiveNode => { const s = slotFor(L, p, owner); return { owner, index, ...s, top: L.zones.find(z => z.id === s.zone)!.top }; });
-    return { kind, real: pick(fits).i, turn: rand() < 0.5 ? 1 : 2, nodes, progress: 0, carrying: false, hold: 0, touching: false, rearm: 0, stolen: 0, lost: 0, realTime: 0, decoyTime: 0 };
+    const nodes = [0, 1, 2].map((index): ObjectiveNode => ({ owner, index, zone: 'core', x: 0, z: 0, top: 0 }));
+    return { kind, real: pick([0, 1, 2]), turn: rand() < 0.5 ? 1 : 2, nodes, progress: 0, carrying: false, hold: 0, touching: false, rearm: 0, stolen: 0, lost: 0, realTime: 0, decoyTime: 0 };
   };
-  return [make(0, force.player), make(1, force.rival)];
+  const both: [MissionState, MissionState] = [make(0, force.player), make(1, force.rival)];
+  // The core first: the same run for both.
+  placeGroup(L, both, 'core');
+  return both;
 }
 
-/** Zone `id` broke: move its objectives to a surviving zone (progress is untouched). Returns the nodes that moved. */
-export function moveObjectives(L: ArenaLayout, missions: readonly MissionState[], id: ZoneId, broken: ReadonlySet<ZoneId>): ObjectiveNode[] {
-  const moved: ObjectiveNode[] = [];
-  for (const m of missions) for (const n of m.nodes) {
-    if (n.zone !== id) continue;
-    // The same rule for real and decoy: the first standing zone without one of yours, high ground first; else the core.
-    let slot: Slot | null = null;
-    for (const p of ['core', 'spire', 'home', 'away'] as Place[]) {
-      const s = slotFor(L, p, n.owner);
-      if (!broken.has(s.zone) && !m.nodes.some(o => o !== n && o.zone === s.zone)) { slot = s; break; }
-    }
-    for (let i = 0; !slot && i < 3; i++) { const s = slotFor(L, 'core', n.owner, i); if (!m.nodes.some(o => o !== n && o.zone === 'core' && Math.abs(o.x - s.x) < 1)) slot = s; }
-    if (!slot) continue;
-    n.zone = slot.zone; n.x = slot.x; n.z = slot.z; n.top = L.zones.find(z => z.id === slot!.zone)!.top;
-    moved.push(n);
-  }
-  return moved;
+/** Zone `id` broke with the spots still on it: they move to the core (progress is untouched). Returns the nodes that moved. */
+export function moveObjectives(L: ArenaLayout, missions: readonly MissionState[], id: ZoneId): ObjectiveNode[] {
+  if (missions[0].nodes[0].zone !== id) return [];
+  placeGroup(L, missions, 'core');
+  return missions.flatMap(m => m.nodes);
 }
 
 const EYE = 1.7;

@@ -59,10 +59,16 @@ export interface FightProfile {
   interrupt: number;
   /** Chance per plan to just hunt the player. */
   hunt: number;
+  /** Seconds it visibly charges a pulse: the player's chance to hit first or get out (a player's own charge is 0.12 s). */
+  charge?: number;
   /** Chance per decision to dash along its path while the player is far off (closing the gap). */
   rush?: number;
   /** Seconds the player must be off their spots before it calls off breaking up their work. */
   chase?: number;
+  /** Tests: never breaks off a fight to fill its bar. */
+  neverFills?: boolean;
+  /** Chance per decision, right next to the player with its pulse recharging, to run round them instead of standing there. */
+  circle?: number;
   /** Checker only: goes from star to star and never leaves one to fight. */
   camp?: boolean;
   /** Chance per decision to open with the dash + pulse combo (dash into range, pulse on arrival). Only the checker's simulated player uses it. */
@@ -71,10 +77,20 @@ export interface FightProfile {
   noPulse?: boolean;
 }
 export const FIGHT_PROFILES: Record<BotDifficulty, FightProfile> = {
-  easy: { reaction: 0.42, aim: 0.32, pulseRange: 4, pulseChance: 0.6, dodge: 0, dashAttack: 0.4, tackle: 0.4, recoverDash: 0.4, turnRate: 4.5, centreBias: 0, idle: 0.04, sloppy: 0.35, fake: 0.2, bluffTime: 3, interrupt: 0.6, hunt: 0.5, rush: 0.35, chase: 3 },
-  normal: { reaction: 0.34, aim: 0.22, pulseRange: 4.7, pulseChance: 0.8, dodge: 0.4, dashAttack: 0.7, tackle: 0.5, recoverDash: 1, turnRate: 7, centreBias: 0.3, idle: 0, sloppy: 0.08, fake: 0.15, bluffTime: 2, interrupt: 1.3, hunt: 0.9, rush: 0.5, chase: 4 },
-  hard: { reaction: 0.27, aim: 0.15, pulseRange: 4.8, pulseChance: 0.85, dodge: 0.35, dashAttack: 0.55, tackle: 0.45, recoverDash: 1, turnRate: 8, centreBias: 1, idle: 0, sloppy: 0, fake: 0.12, bluffTime: 1.2, interrupt: 1.3, hunt: 0.9, rush: 0.5, chase: 4 },
+  easy: { reaction: 0.38, aim: 0.27, pulseRange: 4.4, pulseChance: 0.7, dodge: 0.1, dashAttack: 0.5, tackle: 0.45, recoverDash: 0.7, charge: 0.5, circle: 0.4, turnRate: 5.5, centreBias: 0, idle: 0.02, sloppy: 0.2, fake: 0.2, bluffTime: 2.5, interrupt: 0.8, hunt: 0.6, rush: 0.4, chase: 3 },
+  normal: { reaction: 0.27, aim: 0.15, pulseRange: 4.8, pulseChance: 0.88, dodge: 0.44, dashAttack: 0.74, tackle: 0.58, recoverDash: 1, charge: 0.35, circle: 0.9, turnRate: 8.6, centreBias: 0.6, idle: 0, sloppy: 0.05, fake: 0.14, bluffTime: 1.7, interrupt: 1.3, hunt: 0.9, rush: 0.75, chase: 4 },
+  hard: { reaction: 0.21, aim: 0.1, pulseRange: 4.85, pulseChance: 0.93, dodge: 0.45, dashAttack: 0.75, tackle: 0.62, recoverDash: 1, charge: 0.29, circle: 0.95, turnRate: 9.6, centreBias: 1, idle: 0, sloppy: 0, fake: 0.12, bluffTime: 1.2, interrupt: 1.35, hunt: 0.95, rush: 0.8, chase: 4.5 },
 };
+
+/** The sharpest rival: where every difficulty is heading as the player keeps winning. */
+const TOP: FightProfile = { reaction: 0.16, aim: 0.05, pulseRange: 4.9, pulseChance: 1, dodge: 0.5, dashAttack: 0.8, tackle: 0.7, recoverDash: 1, charge: 0.24, circle: 1, turnRate: 11, centreBias: 1, idle: 0, sloppy: 0, fake: 0.12, bluffTime: 1.2, interrupt: 1.4, hunt: 1, rush: 0.8, chase: 5 };
+/** Steps from a difficulty up to TOP, and down to EASY. A win takes the rival one up, a loss one down. */
+export const RIVAL_LEVELS = 6, RIVAL_LEVELS_DOWN = 3;
+export function levelProfile(d: BotDifficulty, level: number): FightProfile {
+  const from = FIGHT_PROFILES[d], goal = level < 0 ? FIGHT_PROFILES.easy : TOP, k = Math.min(1, level < 0 ? -level / RIVAL_LEVELS_DOWN : level / RIVAL_LEVELS), out = { ...from } as unknown as Record<string, number>;
+  for (const [key, to] of Object.entries(goal)) if (typeof to === 'number') out[key] += (to - out[key]) * k;
+  return out as unknown as FightProfile;
+}
 
 /** What the bot sees each tick (filled by the fight, one reused object). */
 export interface ArenaSense {
@@ -88,12 +104,14 @@ export interface ArenaSense {
   mission: MissionView | null;
 }
 
-type Mode = 'chase' | 'dashAttack' | 'tackle' | 'dodge' | 'idle';
+type Mode = 'chase' | 'dashAttack' | 'tackle' | 'dodge' | 'idle' | 'circle';
 
 /** Longest look ahead (s) when heading off a running player. */
 const LEAD_MAX = 0.9;
 /** It dashes to close the gap only from further than this (m): nearer, it would fly past them. */
 const RUSH_FROM = 12;
+/** The player thrown at least this far off (m), and on no spot: time to fill its own bar. */
+const OPENING = 13;
 
 export class ArenaBot {
   readonly body: RacerBody;
@@ -272,6 +290,8 @@ export class ArenaBot {
     // Job done (they left the spot, or were knocked off it): back to its own star.
     this.away = at < 0 ? this.away + DT : 0;
     if (this.plan === 'interrupt' && this.away > (P.chase ?? 1.2) || !sense.playerAlive && this.plan !== 'mission') this.planTime = 0;
+    // It knocked them away: take the star while they run back.
+    if ((this.plan === 'hunt' || this.plan === 'interrupt') && at < 0 && (gap > OPENING || !sense.playerAlive) && !P.neverFills) { this.plan = 'mission'; this.planTime = 1.5; }
     if (this.planTime > 0) return;
     const bluffed = this.plan === 'fake';
     this.planTime = 2 + this.rand() * 2.5;
@@ -352,6 +372,7 @@ export class ArenaBot {
     if (this.decide <= 0) {
       this.decide = this.decided = P.reaction * (0.75 + this.rand() * 0.5);
       this.aimErr = (this.rand() - 0.5) * 2 * P.aim;
+      if (this.mode === 'chase' && !this.holding && sense.playerAlive && !sense.core && b.grounded && !sense.pulseReady && dist < 3.2 && Math.abs(dy) < 1.5 && this.rand() < (P.circle ?? 0)) { this.mode = 'circle'; this.modeTime = 0; this.dodgeSide = this.rand() < 0.5 ? -1 : 1; }
       if (this.mode === 'chase' && this.rand() < P.idle) { this.mode = 'idle'; this.modeTime = 0; }
       else if (this.mode === 'chase' && sense.playerAlive && !sense.core && b.grounded && !this.holding) {
         const facing = Math.abs(this.yawErr(sense.player.x, sense.player.z));
@@ -364,8 +385,8 @@ export class ArenaBot {
         else if (safeBeyond && dist > 2.4 && dist < 5.5 && facing < 0.15 && Math.abs(dy) < 1 && b.canDash() && this.rand() < P.tackle) b.dash();
         else if (safeBeyond && dist > 2.5 && dist < 6.5 && speed > 10 && facing < 0.3 && Math.abs(dy) < 1 && this.rand() < P.tackle) { this.mode = 'tackle'; this.modeTime = 0; }
       }
-      if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
-        this.pulseDelay = P.reaction * 0.5;
+      if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && this.reach(sense, P.charge ?? 0.12) < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
+        this.pulseDelay = P.charge ? 0 : P.reaction * 0.5;
       // A sloppy fighter throws pulses from too far out and wastes the cooldown.
       else if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist > P.pulseRange + 0.5 && dist < P.pulseRange + 3.5 && this.rand() < P.sloppy * 0.5)
         this.pulseDelay = 0.05;
@@ -433,6 +454,15 @@ export class ArenaBot {
       if (!this.ground(p.x - Math.sin(b.yaw) * 2.2, p.z - Math.cos(b.yaw) * 2.2, sense, -0.4)) { input.forward = false; this.mode = 'chase'; }
       return;
     }
+    // Run out past the player's shoulder, then turn and come back in with a dash.
+    if (this.mode === 'circle') {
+      this.turnTo(Math.atan2(-toPx, -toPz) + this.dodgeSide * 2);
+      input.forward = true;
+      const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw), look = Math.max(2, speed * 0.4);
+      if (!this.ground(p.x + fx * look, p.z + fz * look, sense, -0.4)) { input.forward = false; this.dodgeSide = -this.dodgeSide; this.modeTime += 0.1; }
+      if (this.modeTime > 0.7 || dist > 5 || sense.pulseReady) this.mode = 'chase';
+      return;
+    }
     if (this.mode === 'dashAttack') {
       this.turnToward(sense.player.x, sense.player.z, 1, true);
       input.forward = true;
@@ -454,8 +484,8 @@ export class ArenaBot {
     else this.turnToward(gx, gz);
     const toGoal = Math.hypot(gx - p.x, gz - p.z);
     input.forward = run && toGoal > 0.8 && !(this.liningUp && speed > 5);
-    // Going after a player who is far off: dash along the way, as a player would, where the ground ahead carries it.
-    if (this.decide === this.decided && !post && !leave && !onRamp && !sense.core && sense.playerAlive && this.mode === 'chase' && input.forward && dist > RUSH_FROM && toGoal > 7 && b.grounded && b.canDash() && Math.abs(this.yawErr(gx, gz)) < 0.15) {
+    // A long run, after the player or to a spot: dash along the way, as a player would, where the ground ahead carries it.
+    if (this.decide === this.decided && !onRamp && !sense.core && this.mode === 'chase' && input.forward && !this.liningUp && (post || leave || !sense.playerAlive ? true : dist > RUSH_FROM) && toGoal > 7 && b.grounded && b.canDash() && Math.abs(this.yawErr(gx, gz)) < 0.15) {
       const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
       if (this.ground(p.x + fx * 4, p.z + fz * 4, sense, -0.6) && this.ground(p.x + fx * 8, p.z + fz * 8, sense, -0.6) && this.rand() < (P.rush ?? 0)) b.dash();
     }
@@ -473,6 +503,11 @@ export class ArenaBot {
     }
   }
 
+  /** How far off the player will be when a pulse started now goes off. */
+  private reach(sense: ArenaSense, charge: number): number {
+    const p = this.body.position, v = this.body.velocity;
+    return Math.hypot(sense.player.x - p.x + (sense.playerVel.x - v.x) * charge, sense.player.z - p.z + (sense.playerVel.z - v.z) * charge);
+  }
   private yawErr(tx: number, tz: number): number {
     const p = this.body.position, want = Math.atan2(-(tx - p.x), -(tz - p.z));
     let d = want - this.body.yaw;

@@ -25,10 +25,11 @@ Product rules (plan §3, summarized):
 
 **Phase 3: Missions and bluffing** (Phase 2 approved 2026-12-21; first version of Phase 3 NOT approved
 2026-12-26: too much to read). One mission now: each fighter has three spots, one real. Only its owner sees
-the star on it. Standing on it fills your bar (30 s in all, and it hops to another spot every 3 s); a full bar wins. Fakes fill nothing but look and sound the
+the star on it. Standing on it fills your bar (40 s in all, and it hops to another spot every 3 s); a full bar wins. Fakes fill nothing but look and sound the
 same to the rival (`occupied` in ArenaFight.ts drives the flare and hum and must never depend on `real`; the
-checker compares them). Every knock-off fills 45% of the attacker's bar; off a real spot it also
-steals up to 35%. Hits build heat. Attacking must always pay: the checker fails if standing on the star wins, or if guarding it beats attacking. Spots on a breaking zone move
+checker compares them). Every knock-off fills 30% of the attacker's bar; off a real spot it also
+steals up to 20%. All six spots share one zone (core or a terrace) and move together every 12 s, so the fight is
+always in one place: keep it that way (spread out, the two were apart two thirds of the time). Hits build heat. Attacking must always pay: the checker fails if standing on the star wins, or if guarding it beats attacking. The spots leave a zone before it breaks
 and the bar is kept; at 90 s the sudden-death core decides. High Ground, Ring Out, Courier and Puppet are
 switched off (`ACTIVE_KINDS` in Missions.ts), code kept: don't deal them. No overcharge.
 The rival's bar is on the HUD but only catches up when it steps off a spot (live, it would expose fakes).
@@ -37,9 +38,11 @@ A player's first 3 fights wait for a key. HOW TO PLAY (src/game/arena/HowTo.ts) 
 The bot gets a `MissionView` (its own spots, and only the positions of the player's): never hand it the player's
 `real`. `check:gauntlet` holds win rates, fight length (most in 40-70 s) and sudden death (under 10%)
 (`node scripts/check-gauntlet.mjs --only gauntlet|race|arena` runs one part).
-Arena basics (Phase 2): pulse is Q or left click (2.2 s cooldown, on the HUD); the arena dash (C) is
-always available (0.35 s cooldown); a hit locks dash and double jump for 0.75 s; a knock-off is a 2 s
-respawn; five zones break over 90 s. A match is one round. ARENA PRACTICE skips the race; TRAINING DUMMY
+Arena basics (Phase 2): pulse is Q or left click (2.2 s cooldown, on the HUD; 0.7 s after one that lands; a pulse on someone charging or
+dashing at you is a COUNTER, a third harder; the rival visibly charges its pulse); the arena dash (C) is
+always available (0.35 s cooldown); a hit locks dash and double jump for 0.75 s; a knock-off is a 1.3 s
+respawn, and counts at once 9 m past any surface; the rival's level steps up with each win and down with each loss
+(`levelProfile` in ArenaBot.ts); five zones break over 90 s. A match is one round. ARENA PRACTICE skips the race; TRAINING DUMMY
 has no spots. Gate to Phase 4: the owner knows what to do at every moment, and enjoys fooling the bot.
 
 Build strictly one phase at a time in plan §5 order. At the end of each phase: stop, report

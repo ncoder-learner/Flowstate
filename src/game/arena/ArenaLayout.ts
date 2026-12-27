@@ -69,9 +69,9 @@ export function buildArenaLayout(race: RaceLayout = RACE_LAYOUT): ArenaLayout {
     ({ id, name, x0: n + ax0, x1: n + ax1, z0, z1, top: T + rise, breaksAt, accent });
   const zones: ArenaZone[] = [
     // The landing zone is exactly the race's arena deck (the finish).
-    zone('landing', 'LANDING', 0, 24, -30, 30, 0, 25, 0x3fd0f2),
-    zone('north', 'NORTH TERRACE', 30, 56, 13, 29, 1.2, 42, 0xb6a4ff),
-    zone('south', 'SOUTH TERRACE', 30, 56, -29, -13, 1.2, 58, 0xb6a4ff),
+    zone('landing', 'LANDING', 0, 24, -30, 30, 0, 12, 0x3fd0f2),
+    zone('north', 'NORTH TERRACE', 30, 56, 13, 29, 1.2, 38, 0xb6a4ff),
+    zone('south', 'SOUTH TERRACE', 30, 56, -29, -13, 1.2, 56, 0xb6a4ff),
     zone('spire', 'SPIRE', 62, 72, -6, 6, 4.8, 74, 0xffc857),
     zone('core', 'CORE', 34, 52, -8, 8, 2.4, Infinity, 0xffffff),
   ];
