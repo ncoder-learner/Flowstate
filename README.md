@@ -18,7 +18,13 @@ npm run build
 npm run preview
 ```
 
-Deploy the generated `dist/` directory to GitHub Pages or Vercel Hobby. No paid assets, APIs, or backend services are required.
+Deploy the generated `dist/` directory to GitHub Pages or Vercel Hobby. No paid assets or APIs are required.
+
+### Online 1v1
+
+PLAY A FRIEND connects two browsers directly (WebRTC). Invite codes need a small relay, `server/rooms.mjs`: `npm run dev` and
+`npm run preview` include it. A static host does not, so run `node server/rooms.mjs [port]` somewhere and build with
+`VITE_ROOMS_URL=https://that-host/rooms`. Everything else works without it.
 
 ## Controls
 

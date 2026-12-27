@@ -170,8 +170,8 @@ export function creditRingOut(m: MissionState, inZone: (zone: ZoneId) => boolean
 /** A knock-off by a hit fills part of the attacker's bar. */
 export function knockOffGain(m: MissionState): void { gain(m, KNOCK_OFF.share); }
 /** Move progress from the fighter knocked off at an objective to the one who did it. Returns the share moved. */
-export function stealProgress(from: MissionState, to: MissionState): number {
-  const share = Math.min(STEAL.share, from.progress);
+export function stealProgress(from: MissionState, to: MissionState, most: number = STEAL.share): number {
+  const share = Math.min(most, STEAL.share, from.progress);
   if (share <= 0) return 0;
   from.progress -= share; from.lost += share;
   gain(to, share); to.stolen += share;

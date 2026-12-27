@@ -5,6 +5,7 @@ import { gateCrossed, hasFallen, buildRaceCourse, RACE_BUMP_RADIUS, RACE_LAYOUT,
 import { RaceBot, type BotDifficulty } from './RaceBot';
 import { MAT } from '../duel/GauntletCourse';
 import { buildArenaCourse, type ArenaCourse } from '../arena/ArenaCourse';
+import { NET, PHASE, type NetMatch, type SelfState } from '../net/NetMatch';
 import { arenaBar, arenaHud, disposeArenaFight, MISSION_INTRO, startArenaFight, updateArenaFight, type ArenaBarOut, type ArenaFight, type ArenaHost } from '../arena/ArenaFight';
 
 /**
@@ -52,6 +53,10 @@ export interface RaceRun {
   /** The arena (built with the course, visible on the approach) and the fight once the race is over. */
   arena: ArenaCourse;
   fight: ArenaFight | null;
+  /** Phase 6: the rival is another player (null: a bot, or they left). */
+  net: NetMatch | null; self: SelfState;
+  /** They were here: this match does not count for the bot's level. */
+  online: boolean;
 }
 export type RaceCue = '' | 'bump' | 'close' | 'overtaken' | 'lead';
 
@@ -76,7 +81,7 @@ const RIVAL_EMISSIVE = 0xc2214a, RIVAL_FLASH = 0xffd6e0;
 
 function runner(p: THREE.Vector3): RaceRunner { return { gates: 0, finished: false, time: 0, respawns: 0, progress: 0, previous: p.clone() }; }
 
-export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): RaceRun {
+export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty, net: NetMatch | null = null): RaceRun {
   const course = buildRaceCourse(RACE_LAYOUT);
   host.world.add(course.root);
   // The player is side A: the shared colliders plus A's soft walls (the rival's exits).
@@ -101,7 +106,7 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
   const halo = new THREE.Mesh(rivalGeometry.halo, rivalMaterial.halo);
   halo.rotation.x = Math.PI / 2; halo.position.y = -0.82; rivalMesh.add(halo);
   const disposables: { dispose(): void }[] = [];
-  const label = makeLabel('RIVAL · ' + DIFFICULTY_NAME[difficulty], '#ff3d6e');
+  const label = makeLabel(net ? 'RIVAL' : 'RIVAL · ' + DIFFICULTY_NAME[difficulty], '#ff3d6e');
   if (label) { label.position.y = 1.25; label.scale.set(2.2, 0.55, 1); rivalMesh.add(label); disposables.push(label.material.map!, label.material); }
   host.scene.add(rivalMesh);
   const run: RaceRun = {
@@ -111,8 +116,10 @@ export function startRaceRun(host: GauntletHost, difficulty: BotDifficulty): Rac
     fx: new GauntletFx(host.scene),
     previousFog: 0, dimmedLights: [], previousEnvironment: host.scene.environment, disposables, lastBeep: 4, bumps: 0, bumpPrevX: 0, bumpPrevZ: 0, bumpPrevOk: false, bumpCooldown: 0,
     rivalFlash: 0, shoveX: 0, shoveZ: 0, cue: '', cueTime: 0, playerLed: true, close: false, sinceFinish: 0, rivalProjected: false,
-    arena, fight: null,
+    arena, fight: null, net, online: !!net, self: { position: host.position, velocity: host.velocity, yaw: 0, grounded: true, sliding: false, dashAge: -1, dashFromGround: false, alive: true, heat: 0, falls: 0, invuln: 0, clock: 0, gates: 0 },
   };
+  // Online both count down to the same moment: nobody waits for a click.
+  if (net) run.state = 'countdown';
   host.scene.environment = getGauntletEnvironment(host.renderer);
   if (host.scene.fog instanceof THREE.FogExp2) { run.previousFog = host.scene.fog.density; host.scene.fog.density = RACE_FOG; }
   for (const child of host.scene.children) if (child instanceof THREE.Light) { child.intensity *= LIGHT_SCALE; run.dimmedLights.push(child); }
@@ -190,6 +197,7 @@ function advanceRunner(run: RaceRun, r: RaceRunner, half: RaceHalf, pos: THREE.V
     }
   } else if (gateCrossed(run.course.layout, half.finish, r.previous, pos)) {
     r.finished = true; r.time = run.time;
+    if (isPlayer) run.net?.send({ k: 'finish', t: run.time });
     const first = !(isPlayer ? run.rival.finished : run.player.finished);
     if (isPlayer) {
       host.note(first ? 'FIRST TO THE ARENA // ' + run.time.toFixed(2) + 's · WAIT FOR YOUR RIVAL' : 'ARENA REACHED // ' + run.time.toFixed(2) + 's');
@@ -300,6 +308,7 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
   tickFxClock(dt);
   run.fx.update(dt, pos, host.velocity, !host.isVR());
   if (run.fight) { updateArenaFight(run.fight, host, dt); return; }
+  if (run.net) { netRace(run, host, dt); if (run.fight) return; }
   if (run.state === 'ready') {
     pos.set(A.start.x, A.start.top + 1.72, A.start.z); host.velocity.set(0, 0, 0);
     if (host.hasStartInput()) { run.state = 'countdown'; run.countdown = COUNTDOWN; }
@@ -308,7 +317,7 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
   }
   if (run.state === 'countdown') {
     pos.x = A.start.x; pos.z = A.start.z; host.velocity.x = 0; host.velocity.z = 0;
-    run.countdown -= dt;
+    if (run.net) run.countdown = run.net.startAt - run.net.now(); else run.countdown -= dt;
     const n = Math.ceil(run.countdown);
     if (n !== run.lastBeep && n > 0) { run.lastBeep = n; host.sound(440, .12, 'sine', .06); host.note(String(n)); }
     if (run.countdown <= 0) {
@@ -322,20 +331,21 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
   }
   if (run.state === 'done') { syncRival(run); return; }
 
-  run.time += dt;
+  // Online the clock is the shared one, so a slow computer cannot run a shorter race.
+  if (run.net) run.time = run.net.now() - run.net.startAt; else run.time += dt;
   if (run.rivalFlash > 0) { run.rivalFlash = Math.max(0, run.rivalFlash - dt); if (run.rivalFlash === 0) rivalMaterial.body.emissive.setHex(RIVAL_EMISSIVE); }
   if (run.cueTime > 0) { run.cueTime -= dt; if (run.cueTime <= 0) run.cue = ''; }
   // Rival: physics + brain, void respawn, gates.
-  if (!run.rival.finished) run.bot.update(dt);
+  if (run.net) run.net.drive(run.bot.body, dt); else if (!run.rival.finished) run.bot.update(dt);
   const bp = run.bot.body.position;
-  if (!run.rival.finished && hasFallen(run.course.layout, B, run.rival.gates, bp.x, bp.y, bp.z)) {
+  if (!run.net && !run.rival.finished && hasFallen(run.course.layout, B, run.rival.gates, bp.x, bp.y, bp.z)) {
     run.rival.respawns++;
     run.bot.respawnAt(run.rival.gates);
     run.bot.frozen = RESPAWN_FREEZE;
     run.bumpPrevOk = false;
     run.rival.previous.copy(bp);
   }
-  advanceRunner(run, run.rival, B, bp, false, host);
+  if (run.net) run.rival.gates = Math.max(run.rival.gates, Math.min(B.gates.length, run.net.them.gates)); else advanceRunner(run, run.rival, B, bp, false, host);
   // Player: void respawn at the last gate, frozen briefly.
   if (!run.player.finished && hasFallen(run.course.layout, A, run.player.gates, pos.x, pos.y, pos.z)) {
     const g = run.player.gates > 0 ? A.gates[run.player.gates - 1] : null;
@@ -360,11 +370,50 @@ export function updateRaceRun(run: RaceRun, host: GauntletHost, dt: number): voi
     host.velocity.x *= k; host.velocity.z *= k;
   }
   if (run.player.finished || run.rival.finished) run.sinceFirst += dt;
+  if (run.net) {
+    // The host calls the end of the run: both are in, or the second one is out of time.
+    if (run.net.host && ((run.player.finished && run.rival.finished && run.sinceFirst >= FINISH_HOLD) || run.sinceFirst > NET.runWait)) {
+      const o = raceOutcome(run);
+      run.net.send({ k: 'fight', first: o.playerFirst ? 1 : 0, lead: Math.min(60, o.lead), me: o.playerTime, you: o.rivalTime });
+      run.resultShown = true; run.state = 'done'; syncRival(run); beginFight(run, host);
+    }
+    return;
+  }
   if (!run.resultShown && ((run.player.finished && run.sinceFinish >= FINISH_HOLD) || run.sinceFirst > RACE_TIMEOUT)) {
     if (run.player.finished && !run.rival.finished) fastForwardRival(run, host);
     run.resultShown = true; run.state = 'done';
     syncRival(run);
     beginFight(run, host);
+  }
+}
+
+/** Online, once a tick of the run: say where we are, hear about gates, finishes and the fight, and cope with them leaving. */
+function netRace(run: RaceRun, host: GauntletHost, dt: number): void {
+  const m = run.net!, s = run.self, h = host as ArenaHost;
+  m.setPhase(PHASE.race);
+  s.position = host.position; s.velocity = host.velocity; s.yaw = host.getYaw(); s.grounded = host.isGrounded(); s.sliding = h.isSliding?.() ?? false; s.falls = run.player.respawns; s.gates = run.player.gates; s.clock = run.time;
+  m.sendSelf(PHASE.race, s, dt);
+  while (m.inbox.length) {
+    const e = m.inbox.shift()!;
+    if (e.k === 'finish' && !run.rival.finished) {
+      run.rival.finished = true; run.rival.time = e.t; run.rival.progress = 1;
+      host.note((run.player.finished ? 'RIVAL ARRIVES // ' : 'RIVAL REACHED THE ARENA FIRST // ') + e.t.toFixed(2) + 's');
+    } else if (e.k === 'fight') {
+      // The host's word on the run, from our side.
+      const set = (r: RaceRunner, t: number) => { r.finished = t >= 0; r.time = Math.max(0, t); };
+      set(run.player, e.you); set(run.rival, e.me);
+      if (e.first !== (raceOutcome(run).playerFirst ? 0 : 1)) { run.player.finished = !e.first; run.rival.finished = !!e.first; }
+      run.resultShown = true; run.state = 'done'; syncRival(run); beginFight(run, host);
+      return;
+    }
+  }
+  if (m.lost()) {
+    // They left: a bot runs on from their last gate.
+    m.close(); run.net = null;
+    host.note('YOUR RIVAL LEFT // A BOT TAKES OVER');
+    if (run.state === 'countdown') run.countdown = Math.max(0.01, run.countdown);
+    if (!run.rival.finished) { run.bot.respawnAt(run.rival.gates); run.bot.frozen = RESPAWN_FREEZE; }
+    run.bumpPrevOk = false; run.rival.previous.copy(run.bot.body.position);
   }
 }
 
@@ -397,7 +446,8 @@ function beginFight(run: RaceRun, host: GauntletHost, practiceLine = '', practic
     const label = makeLabel('TRAINING DUMMY', '#ff3d6e');
     if (label) { label.position.y = 1.25; label.scale.set(2.2, 0.55, 1); run.rivalMesh.add(label); run.disposables.push(label.material.map!, label.material); }
   }
-  run.fight = startArenaFight(host as ArenaHost, run.arena, run.difficulty, run.rivalMesh, run.rivalBody, practiceLine || line, practiceDetail || detail, { dummy, howTo, setup: practiceLine ? { winner: 0, lead: 10, practice: true } : { winner: o.playerFirst ? 0 : 1, lead: o.lead } });
+  run.fight = startArenaFight(host as ArenaHost, run.arena, run.difficulty, run.rivalMesh, run.rivalBody, practiceLine || line, practiceDetail || detail, { dummy, howTo, net: run.net, setup: practiceLine ? { winner: 0, lead: 10, practice: true } : { winner: o.playerFirst ? 0 : 1, lead: o.lead } });
+  if (run.online) run.fight.online = true;
 }
 
 export interface RaceOutcome { playerFirst: boolean; lead: number; playerTime: number; rivalTime: number }
@@ -419,7 +469,7 @@ export function raceBar(run: RaceRun, out: RaceBarState): RaceBarState {
   out.sub = out.goal ? MISSION_INTRO : '';
   const p = run.player, r = run.rival;
   out.place = p.finished ? (r.finished && r.time < p.time ? '2ND' : '1ST') : r.finished ? '2ND' : p.progress >= r.progress ? '1ST' : '2ND';
-  if (run.state !== 'racing' && run.state !== 'done') { out.meta = 'RIVAL · ' + DIFFICULTY_NAME[run.difficulty]; return out; }
+  if (run.state !== 'racing' && run.state !== 'done') { out.meta = run.net ? 'RIVAL ONLINE' : 'RIVAL · ' + DIFFICULTY_NAME[run.difficulty]; return out; }
   if (run.cue === 'overtaken') out.meta = 'RIVAL OVERTAKES';
   else if (run.cue === 'lead') out.meta = 'YOU TAKE THE LEAD';
   else if (run.cue === 'bump') out.meta = 'BUMP';

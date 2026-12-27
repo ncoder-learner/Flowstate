@@ -40,7 +40,8 @@ import type { ArenaCourse } from './ArenaCourse';
 import { BREAK_WARNING, FIGHT_TIME, groundAt, rampAt, zoneAt, type ArenaZone, type ZoneId } from './ArenaLayout';
 import { HOWTO, HOWTO_DONE, HOWTO_LINES, howToMissions, howToStart, newHowTo, type HowToState } from './HowTo';
 import { BEACON, creditRingOut, dealMissions, KNOCK_OFF, knockOffGain, missionCount, MOVE_EVERY, moveObjectives, nextGroupZone, onNode, placeGroup, stealProgress, tickMission, onStar, type MissionActor, type MissionEvent, type MissionKind, type MissionState, type MissionView } from './Missions';
-import { broke, buildReveal, knocked, newRecord, pickMoments, sample, type FightRecord, type Reveal, type RevealView } from './Reveal';
+import { PHASE, type NetEvent, type NetMatch, type SelfState } from '../net/NetMatch';
+import { broke, buildReveal, knocked, newRecord, setReal, pickMoments, sample, type FightRecord, type Reveal, type RevealView } from './Reveal';
 import { breakTimes, BREAK_CHOICES, buildGearMeshes, clearTrail, crossesBox, GEAR, GEAR_KINDS, GEAR_TEXT, headStart, leftover, moveEcho, newGear, recordTrail, SETUP, startEcho, type GearKind, type GearMeshes, type GearState } from './Gear';
 import { buildMissionMarkers, type MissionMarkers } from './MissionMarkers';
 
@@ -81,6 +82,8 @@ export interface ArenaOptions {
   /** Tests: fix the mission kinds. */
   missions?: { player?: MissionKind; rival?: MissionKind };
   /** Phase 4: who won the run (0 player, 1 rival) and by how much. Without it there is no setup and no gear. */
+  /** Phase 6: the rival is a person on the other end of this. */
+  net?: NetMatch | null;
   setup?: { winner: 0 | 1; lead: number; /** No run was run: no head start. */ practice?: boolean };
 }
 export type ArenaHost = GauntletHost & ArenaHooks;
@@ -182,6 +185,13 @@ export interface ArenaFight {
   seen: [THREE.Vector3, THREE.Vector3]; hidden: [boolean, boolean];
   /** In the other one's glitch field: no pulse, no dash. */
   jammed: [boolean, boolean];
+  /**
+   * Online: the link, our real spots over time (sent when the fight is over), the claim we made, the bar we last told
+   * them, and what they told us at the end. Null against a bot, and once the other player is gone.
+   */
+  net: { m: NetMatch; self: SelfState; real: number[]; claimed: string; told: number; tellIn: number; truth: boolean } | null;
+  /** It was online at some point: it does not count for the bot's level. */
+  online: boolean;
   /** Where the player's body waits during the reveal. */
   held: THREE.Vector3;
   /** The player's true position (sense.player is only what the rival sees). */
@@ -228,11 +238,12 @@ export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty
   const heatGlow = new THREE.Mesh(rivalBody.geometry, heatMat);
   heatGlow.visible = false; rivalBody.add(heatGlow);
   disposables.push(burstMat, heatMat);
-  const waits = !options.dummy && !options.howTo && (host.fightsPlayed?.() ?? PAUSED_FIGHTS) < PAUSED_FIGHTS;
+  const waits = !options.net && !options.dummy && !options.howTo && (host.fightsPlayed?.() ?? PAUSED_FIGHTS) < PAUSED_FIGHTS;
   const fight: ArenaFight = {
     setup: options.setup && !options.dummy && !options.howTo ? { winner: options.setup.winner, limit: waits ? Infinity : Math.min(SETUP.max, Math.max(SETUP.min, options.setup.lead)), head: options.setup.practice ? 0 : headStart(options.setup.lead), gear: null, zone: null, doneAt: -1 } : null,
     gear: [newGear(), newGear()], gearMeshes, breaks: breakTimes('landing'), seen: [new THREE.Vector3(), new THREE.Vector3()], hidden: [false, false], jammed: [false, false], playerPos: new THREE.Vector3(), held: new THREE.Vector3(), rivalOnSpot: false,
-    rivalShown: 0, burst: { ring: burstRing, mat: burstMat, t: BURST_TIME, size: 1 }, heatGlow, heatMat,
+    net: options.net ? { m: options.net, real: [], claimed: '', told: 0, tellIn: 0, truth: false, self: { position: host.position, velocity: host.velocity, yaw: 0, grounded: true, sliding: false, dashAge: -1, dashFromGround: false, alive: true, heat: 0, falls: 0, invuln: 0, clock: 0, gates: 0 } } : null,
+    online: !!options.net, rivalShown: 0, burst: { ring: burstRing, mat: burstMat, t: BURST_TIME, size: 1 }, heatGlow, heatMat,
     course, bot, difficulty, state: 'intro', clock: 0, time: 0, sudden: 0,
     player: fighter(), rival: fighter(),
     broken: new Set(), warn: new Set(), botColliders, botRamps,
@@ -312,6 +323,7 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   fight.clock += dt; fight.playerPos.copy(pos);
   if (fight.bannerTime > 0) fight.bannerTime -= dt;
   updateFx(fight, dt);
+  if (fight.net) netTick(fight, host, dt);
   if (fight.missionCueTime > 0) { fight.missionCueTime -= dt; if (fight.missionCueTime <= 0) fight.missionCue = ''; }
   fight.markers?.update(dt, pos, fight.occupied);
 
@@ -348,9 +360,11 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
     if (fight.reveal) { revealTick(fight, host, dt); return; }
     // Everyone slows down; the result card follows.
     host.velocity.x *= Math.exp(-3 * dt); host.velocity.z *= Math.exp(-3 * dt);
-    if (fight.rival.alive) fight.bot.update(dt, fight.sense);
+    if (fight.rival.alive) moveRival(fight, dt);
     syncRivalMesh(fight, dt);
-    if (!fight.resultShown && fight.doneTime >= RESULT_HOLD) { if (fight.record && !fight.howTo) startReveal(fight, host); else { fight.resultShown = true; host.showResult(arenaResult(fight, host)); } }
+    // Online: the replay needs to know which of their spots were real, and they only say so now.
+    const wait = fight.net && !fight.net.truth && fight.doneTime < RESULT_HOLD + 2;
+    if (!fight.resultShown && fight.doneTime >= RESULT_HOLD && !wait) { if (fight.record && !fight.howTo && !(fight.net && !fight.net.truth)) startReveal(fight, host); else { fight.resultShown = true; host.showResult(arenaResult(fight, host)); } }
     host.pulsePressed?.();
     return;
   }
@@ -358,6 +372,7 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   // --- The clock, zone breaks, time-out ---
   if (fight.state === 'fight' && !fight.dummy) {
     fight.time += dt;
+    if (fight.net) netClock(fight, dt);
     for (const z of L.zones) {
       const at = fight.breaks[z.id];
       if (fight.broken.has(z.id) || !isFinite(at)) continue;
@@ -387,10 +402,12 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
     if (k >= 1) {
       fight.sense.core = L.core;
       const touch = (x: number, y: number, z: number) => Math.hypot(x - core.position.x, z - core.position.z) < CORE_TOUCH && Math.abs(y - EYE * 0.5 - core.position.y) < 2.2;
-      if (fight.player.alive && touch(pos.x, pos.y, pos.z)) { finish(fight, host, 'player', 'YOU TOUCHED THE CORE'); return; }
-      if (fight.rival.alive && touch(b.position.x, b.position.y, b.position.z)) { finish(fight, host, 'rival', 'RIVAL TOUCHED THE CORE'); return; }
+      if (fight.player.alive && touch(pos.x, pos.y, pos.z)) { if (won(fight, host, 0, 'core')) return; }
+      if (!fight.net && fight.rival.alive && touch(b.position.x, b.position.y, b.position.z)) { won(fight, host, 1, 'core'); return; }
     }
-    if (fight.sudden > SUDDEN_MAX) { finish(fight, host, 'draw', 'NOBODY TOUCHED THE CORE'); return; }
+    if (fight.sudden > SUDDEN_MAX && (!fight.net || fight.net.m.host)) {
+      fight.net?.m.send({ k: 'end', w: 2, r: 'none' });
+      finish(fight, host, 'draw', 'NOBODY TOUCHED THE CORE'); return; }
   }
   zoneLooks(fight);
   if (fight.record && fight.missions) sample(fight.record, fight.missions, syncActors(fight, host), host.getYaw(), b.yaw, dt);
@@ -408,7 +425,7 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   sense.jammed = fight.jammed[1];
   sense.pulseReady = !fight.jammed[1] && fight.rival.pulseCd <= 0 && fight.rival.windup < 0;
   sense.gear = fight.gear[1].cd <= 0 ? fight.gear[1].kind : null;
-  if (fight.rival.alive) fight.bot.update(dt, sense);
+  if (fight.rival.alive) moveRival(fight, dt);
   if (host.gearPressed?.() && fight.player.alive) useGear(fight, host, 0);
   if (fight.bot.wantGear && fight.rival.alive) useGear(fight, host, 1);
 
@@ -429,11 +446,11 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
 
   // --- Knock-offs ---
   if (fight.player.alive && knockedOff(fight, pos.x, pos.y, pos.z)) knockOff(fight, host, 0);
-  if (fight.rival.alive && knockedOff(fight, b.position.x, b.position.y, b.position.z)) knockOff(fight, host, 1);
+  if (!fight.net && fight.rival.alive && knockedOff(fight, b.position.x, b.position.y, b.position.z)) knockOff(fight, host, 1);
   if ((fight.state as string) === 'done') return;
   // --- Respawns ---
   respawnTick(fight, host, dt, 0);
-  respawnTick(fight, host, dt, 1);
+  if (!fight.net) respawnTick(fight, host, dt, 1);
   syncRivalMesh(fight, dt);
   updatePrompt(fight, host);
 }
@@ -445,8 +462,117 @@ function syncActors(fight: ArenaFight, host: ArenaHost): [MissionActor, MissionA
   return fight.actors;
 }
 
-function completeMission(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
-  finish(fight, host, who === 0 ? 'player' : 'rival', who === 0 ? 'YOU FILLED YOUR STAR' : 'RIVAL FILLED THEIR STAR');
+function completeMission(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void { won(fight, host, who, 'fill'); }
+
+const WHY: Record<string, [string, string]> = { fill: ['YOU FILLED YOUR STAR', 'RIVAL FILLED THEIR STAR'], core: ['YOU TOUCHED THE CORE', 'RIVAL TOUCHED THE CORE'] };
+/** Someone has won. Online the host has the last word: a guest claims it, and nobody claims for the other. Returns whether it is over. */
+function won(fight: ArenaFight, host: ArenaHost, who: 0 | 1, why: string): boolean {
+  const n = fight.net;
+  if (n) {
+    if (who === 1) return false;
+    if (!n.m.host) { if (!n.claimed) { n.claimed = why; n.m.send({ k: 'claim', r: why }); } return false; }
+    n.m.send({ k: 'end', w: 0, r: why });
+  }
+  finish(fight, host, who === 0 ? 'player' : 'rival', WHY[why][who]);
+  return true;
+}
+
+/** The rival's body: a bot's brain, or whatever the other player is doing. */
+function moveRival(fight: ArenaFight, dt: number): void { if (fight.net) fight.net.m.drive(fight.bot.body, dt); else fight.bot.update(dt, fight.sense); }
+function rivalDash(fight: ArenaFight): number { return fight.net ? fight.net.m.them.dashAge : fight.bot.dashAge(); }
+
+/** The guest's fight clock follows the host's, so zones break for both at once. */
+function netClock(fight: ArenaFight, dt: number): void {
+  const m = fight.net!.m;
+  if (m.host || !m.them.clock) return;
+  const off = m.theirClock() - fight.time;
+  fight.time += Math.abs(off) > 0.5 ? off : off * Math.min(1, dt * 3);
+}
+
+/** Online, once a tick: say how we are, hear what they did, and hand over to a bot if they are gone. */
+function netTick(fight: ArenaFight, host: ArenaHost, dt: number): void {
+  const n = fight.net!, m = n.m, M = fight.missions!, me = fight.player, s = n.self, live = fight.state === 'fight' || fight.state === 'sudden';
+  m.setPhase(PHASE.fight);
+  s.position = host.position; s.velocity = host.velocity; s.yaw = host.getYaw(); s.grounded = host.isGrounded(); s.sliding = host.isSliding?.() ?? false;
+  s.dashAge = host.dashAge?.() ?? -1; s.dashFromGround = host.dashFromGround?.() ?? false;
+  s.alive = me.alive; s.heat = me.heat; s.falls = me.falls; s.invuln = me.invuln; s.clock = fight.time;
+  m.sendSelf(PHASE.fight, s, dt);
+  // Our real spot over time: kept here, sent when it no longer matters.
+  if (live && M[0].real !== n.real[n.real.length - 1]) n.real.push(fight.time, M[0].real);
+  // Our bar, only as they may see it (rivalShown): off a spot, or when the alarm is on.
+  n.tellIn -= dt;
+  if (fight.state === 'fight' && n.tellIn <= 0 && Math.abs(M[0].progress - n.told) > 0.004 && (M[0].progress > ALMOST_DONE || !(fight.occupied[0] || fight.occupied[1] || fight.occupied[2]))) { n.tellIn = 0.2; n.told = M[0].progress; m.send({ k: 'bar', p: n.told }); }
+  while (m.inbox.length && fight.net) netEvent(fight, host, m.inbox.shift()!);
+  if (!fight.net) return;
+  const r = fight.rival, t = m.them;
+  if (live) {
+    if (t.falls >= r.falls) {
+      r.heat = t.heat; r.invuln = Math.max(r.invuln, t.invuln);
+      if (!r.alive && t.alive) { r.alive = true; r.lastHit = -99; m.resetTrack(); fight.rivalMesh.visible = true; host.sound(520, .12, 'sine', .05); }
+    }
+    if (!r.alive) r.respawn = Math.max(0, r.respawn - dt);
+  }
+  // (Over: whoever skips the replay stops sending first.)
+  if (fight.state !== 'done' && m.lost()) botTakesOver(fight, host);
+}
+
+/** They left: the fight goes on, against a bot standing where they stood. */
+function botTakesOver(fight: ArenaFight, host: ArenaHost): void {
+  const n = fight.net!, r = fight.rival, b = fight.bot.body;
+  n.m.close(); fight.net = null;
+  if (fight.state === 'done') return;
+  fight.banner = 'THEY LEFT: A BOT TAKES OVER'; fight.bannerTime = 2.5;
+  host.note('YOUR RIVAL LEFT // A BOT TAKES OVER');
+  if (!r.alive) r.respawn = Math.max(r.respawn, 0.5);
+  else fight.bot.place(b.position.x, b.position.y - EYE, b.position.z, b.yaw);
+  if (n.claimed) won(fight, host, 0, n.claimed);
+}
+
+/** Something the other player did. They speak as "I"; the reader has already mirrored it. */
+function netEvent(fight: ArenaFight, host: ArenaHost, e: NetEvent): void {
+  const n = fight.net!, M = fight.missions!, live = fight.state === 'fight' || fight.state === 'sudden';
+  switch (e.k) {
+    case 'pick': {
+      const U = fight.setup;
+      if (!U || U.winner !== 1 || U.doneAt >= 0) break;
+      if (U.gear === null) host.sound(330, .14, 'triangle', .07);
+      U.gear = e.g;
+      if (e.z && e.l) { host.sound(262, .14, 'triangle', .07); U.zone = e.z; setupDone(fight, e.l); }
+      break;
+    }
+    case 'hit': {
+      n.m.hitSeen = Math.max(n.m.hitSeen, e.id);
+      if (!live || Math.hypot(e.ax - host.position.x, e.az - host.position.z) > 14) break;
+      if (e.n === 'COUNTER' && fight.player.invuln <= 0) { fight.banner = 'COUNTERED'; fight.bannerTime = 0.7; }
+      dir.set(e.x, 0, e.z); applyHit(fight, host, 0, dir, e.p, e.l, e.n);
+      fight.player.hitX = e.ax; fight.player.hitZ = e.az;
+      break;
+    }
+    case 'charge': if (live && fight.rival.alive) startPulse(fight, host, 1); break;
+    case 'use': {
+      const g = fight.gear[1];
+      if (!live || g.kind !== e.g) break;
+      if (g.life > 0) dropWall(fight, host, 1);
+      g.x = e.x; g.y = e.y; g.z = e.z; g.dx = e.dx; g.dz = e.dz; g.cd = g.recharge; g.life = GEAR[e.g].life;
+      if (e.g === 'pad') g.again[0] = g.again[1] = 0;
+      if (e.g === 'wall') standWall(fight, host, 1, e.along);
+      if (e.g === 'echo') { g.trail.set(e.trail!); g.head = 0; g.filled = e.trail!.length / 4; g.head = g.filled % (g.trail.length / 4); startEcho(g); g.fooled = false; }
+      else { host.sound(392, .1, 'triangle', .05); host.sound(784, .22, 'triangle', .04); }
+      break;
+    }
+    case 'blow': { const owner = e.mine ? 1 : 0; if (fight.gear[owner].kind === 'echo' && fight.gear[owner].life > 0) blowEcho(fight, host, owner, true); break; }
+    case 'off': if (live) { fight.rival.alive = true; knockOff(fight, host, 1, e); } break;
+    case 'bar': M[1].progress = e.p; break;
+    case 'move': if (fight.state === 'fight' && !n.m.host) moveFight(fight, host, e.z); break;
+    case 'claim': if (n.m.host && live) { n.m.send({ k: 'end', w: 1, r: e.r }); finish(fight, host, 'rival', (WHY[e.r] ?? WHY.fill)[1]); } break;
+    // The host's own win reads 0; ours reads 1.
+    case 'end': if (!n.m.host && live) finish(fight, host, e.w === 2 ? 'draw' : e.w === 1 ? 'player' : 'rival', e.w === 2 ? 'NOBODY TOUCHED THE CORE' : (WHY[e.r] ?? WHY.fill)[e.w === 1 ? 0 : 1]); break;
+    case 'truth': {
+      n.truth = true; M[1].decoyTime = e.decoy; M[1].stolen = e.stolen; M[1].progress = e.p;
+      if (fight.record) setReal(fight.record, 1, e.real);
+      break;
+    }
+  }
 }
 
 function cue(fight: ArenaFight, kind: 'gain' | 'loss'): void { fight.missionCue = kind; fight.missionCueTime = 0.9; }
@@ -513,20 +639,15 @@ function howToTick(fight: ArenaFight, h: HowToState, host: ArenaHost, dt: number
 /** Both missions, one tick. Only the owner hears about progress: nothing here tells the player what the rival did. */
 function missionsTick(fight: ArenaFight, host: ArenaHost, dt: number): boolean {
   const M = fight.missions!, [p, r] = syncActors(fight, host), core = fight.course.layout.core;
-  // The fight moves on: every spot flies to a new zone, and both fighters race there.
+  // The fight moves on: every spot flies to a new zone, and both fighters race there. Online the host says where.
   fight.moveIn -= dt;
-  const at = M[0].nodes[0].zone;
-  if (fight.moveIn <= 0 || fight.warn.has(at)) {
+  const at = M[0].nodes[0].zone, net = fight.net;
+  if ((fight.moveIn <= 0 || fight.warn.has(at)) && !(net && !net.m.host)) {
     fight.moveIn = MOVE_EVERY;
     const next = nextGroupZone(at, fight.broken, fight.warn, Math.random);
-    if (next !== at) {
-      placeGroup(fight.course.layout, M, next);
-      for (const m of M) for (const n of m.nodes) fight.markers?.moved(n);
-      cue(fight, 'gain'); fight.banner = 'NEW ZONE: GO'; fight.bannerTime = 1.2;
-      host.sound(523, .14, 'triangle', .07); host.sound(784, .3, 'triangle', .07);
-    }
+    if (next !== at) { net?.m.send({ k: 'move', z: next }); moveFight(fight, host, next); }
   }
-  const mine: MissionEvent = tickMission(M[0], p, r, core, dt), theirs = tickMission(M[1], r, p, core, dt);
+  const mine: MissionEvent = tickMission(M[0], p, r, core, dt), theirs = net ? '' : tickMission(M[1], r, p, core, dt);
   if (mine === 'hop') { cue(fight, 'gain'); host.sound(660, .1, 'triangle', .07); host.sound(990, .22, 'triangle', .07); }
   if (mine === 'pickup') { cue(fight, 'gain'); host.sound(660, .12, 'triangle', .06); host.note('CORE PICKED UP // TAKE IT TO THE CENTRE'); }
   else if (mine === 'deliver') { cue(fight, 'gain'); host.sound(880, .2, 'triangle', .07); host.note('CORE DELIVERED // ' + missionCount(M[0])); }
@@ -538,6 +659,16 @@ function missionsTick(fight: ArenaFight, host: ArenaHost, dt: number): boolean {
   fight.alarm = alarm;
   if (alarm || !fight.rivalOnSpot) fight.rivalShown = M[1].progress;
   return (fight.state as string) === 'done';
+}
+
+function moveFight(fight: ArenaFight, host: ArenaHost, next: ZoneId): void {
+  const M = fight.missions!;
+  fight.moveIn = MOVE_EVERY;
+  if (fight.broken.has(next)) return;
+  placeGroup(fight.course.layout, M, next);
+  for (const m of M) for (const n of m.nodes) fight.markers?.moved(n);
+  cue(fight, 'gain'); fight.banner = 'NEW ZONE: GO'; fight.bannerTime = 1.2;
+  host.sound(523, .14, 'triangle', .07); host.sound(784, .3, 'triangle', .07);
 }
 
 /** The one most useful thing to press right now. */
@@ -595,7 +726,7 @@ function placeAtSpawnsHold(fight: ArenaFight, host: ArenaHost): void {
   pos.x = sp.player.x; pos.z = sp.player.z; host.velocity.x = 0; host.velocity.z = 0;
   const b = fight.bot.body;
   b.position.x = sp.rival.x; b.position.z = sp.rival.z; b.velocity.set(0, Math.min(0, b.velocity.y), 0);
-  fight.bot.update(1 / 120, fight.sense);
+  if (!fight.net) fight.bot.update(1 / 120, fight.sense);
   b.position.x = sp.rival.x; b.position.z = sp.rival.z; b.velocity.x = 0; b.velocity.z = 0;
   b.yaw = yawToward(sp.rival.x, sp.rival.z, host.position.x, host.position.z);
 }
@@ -642,7 +773,8 @@ function breakZone(fight: ArenaFight, host: ArenaHost, z: ArenaZone): void {
 }
 
 function finish(fight: ArenaFight, host: ArenaHost, winner: 'player' | 'rival' | 'draw', reason: string): void {
-  if (!fight.dummy && winner !== 'draw') host.fightOver?.(winner === 'player');
+  if (!fight.dummy && !fight.online && winner !== 'draw') host.fightOver?.(winner === 'player');
+  if (fight.net) { const n = fight.net, m = fight.missions![0]; n.m.send({ k: 'truth', real: n.real.slice(-400).map(v => Math.round(v * 1000) / 1000), decoy: m.decoyTime, stolen: m.stolen, p: m.progress }); }
   fight.state = 'done'; fight.winner = winner; fight.winReason = reason; fight.doneTime = 0;
   fight.banner = winner === 'player' ? 'YOU WIN' : winner === 'rival' ? 'RIVAL WINS' : 'DRAW'; fight.bannerTime = RESULT_HOLD + 1;
   host.slowMo?.(1.0);
@@ -676,7 +808,8 @@ function revealTick(fight: ArenaFight, host: ArenaHost, dt: number): void {
 
 function startPulse(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   const f = who === 0 ? fight.player : fight.rival;
-  f.windup = who === 0 ? PULSE.windup : fight.bot.profile.charge ?? PULSE.windup; f.pulseCd = PULSE.cooldown;
+  if (who === 0) fight.net?.m.send({ k: 'charge' });
+  f.windup = who === 0 || fight.net ? PULSE.windup : fight.bot.profile.charge ?? PULSE.windup; f.pulseCd = PULSE.cooldown;
   const fx = fight.pulseFx[who];
   fx.t = 0; fx.charge = true;
   if (who === 0) host.sound(300, .1, 'triangle', .04);
@@ -690,6 +823,8 @@ function firePulse(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   const fx = fight.pulseFx[who];
   fx.t = 0; fx.charge = false;
   host.sound(who === 0 ? 180 : 150, .16, 'sawtooth', .05);
+  // Online, whether their pulse landed is for their machine to say ('hit').
+  if (who === 1 && fight.net) return;
   const victim = who === 0 ? fight.rival : fight.player;
   popEcho(fight, host, who === 0 ? 1 : 0, from, yaw);
   if (!victim.alive) return;
@@ -705,7 +840,7 @@ function firePulse(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   const k = 1 - 0.3 * Math.max(0, (d - 2) / (PULSE.range - 2));
   // Caught mid-attack: charging, or coming in on a dash or a slide.
   const v = who === 0 ? b.velocity : host.velocity, coming = -(v.x * dir.x + v.z * dir.z) > 6;
-  const dash = who === 0 ? fight.bot.dashAge() : host.dashAge?.() ?? -1, slide = who === 0 ? b.sliding : host.isSliding?.() ?? false;
+  const dash = who === 0 ? rivalDash(fight) : host.dashAge?.() ?? -1, slide = who === 0 ? b.sliding : host.isSliding?.() ?? false;
   const counter = victim.windup >= 0 || (coming && (slide || (dash >= 0 && dash < DASH_HIT.maxAge)));
   if (victim.invuln <= 0) (who === 0 ? fight.player : fight.rival).pulseCd = PULSE.chain;
   if (counter && victim.invuln <= 0) { fight.banner = who === 0 ? 'COUNTER' : 'COUNTERED'; fight.bannerTime = 0.7; host.sound(1560, .14, 'square', .05); host.sound(2080, .22, 'triangle', .06); }
@@ -738,8 +873,8 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
       return;
     }
   }
-  // Rival on the player.
-  if (fight.rival.contactCd <= 0 && d < TACKLE.radius) {
+  // Rival on the player (online, their machine sees to that).
+  if (!fight.net && fight.rival.contactCd <= 0 && d < TACKLE.radius) {
     const closing = d > 0.01 ? -(bv.x * dx + bv.z * dz) / d : bSpeed;
     const bGround = b.dashFromGround;
     if (botDash >= 0 && botDash < DASH_HIT.maxAge && d < (bGround ? TACKLE.radius : DASH_HIT.radius) && Math.abs(dy) < (bGround ? TACKLE.height : DASH_HIT.height) && closing > 4) {
@@ -765,26 +900,35 @@ const pickOf = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math
 
 /** The setup: the winner of the run picks gear, then the first zone to break. Out of time, it is picked for them. */
 function setupTick(fight: ArenaFight, host: ArenaHost): void {
-  const U = fight.setup!, [p, r] = fight.gear, digit = host.digitPressed?.() ?? 0;
+  const U = fight.setup!, digit = host.digitPressed?.() ?? 0;
   if (U.doneAt >= 0) {
     if (fight.clock - U.doneAt >= SETUP.reveal) { fight.state = 'countdown'; fight.clock = 0; }
     return;
   }
+  // Online the other player's picks arrive as messages.
+  if (fight.net && U.winner === 1) return;
   const late = fight.clock >= U.limit, me = U.winner === 0;
   const tone = (f: number) => host.sound(f, .14, 'triangle', .07);
   if (U.gear === null) {
-    if (me ? digit > 0 || late : fight.clock >= SETUP.rivalGear) { U.gear = me && digit > 0 ? GEAR_KINDS[digit - 1] : pickOf(GEAR_KINDS); tone(me ? 660 : 330); }
+    if (me ? digit > 0 || late : fight.clock >= SETUP.rivalGear) { U.gear = me && digit > 0 ? GEAR_KINDS[digit - 1] : pickOf(GEAR_KINDS); tone(me ? 660 : 330); fight.net?.m.send({ k: 'pick', g: U.gear }); }
     if (!late || U.gear === null) return;
   }
   if (U.zone === null) {
     if (me ? digit > 0 || late : fight.clock >= SETUP.rivalZone) { U.zone = me && digit > 0 ? BREAK_CHOICES[digit - 1] : pickOf(BREAK_CHOICES); tone(me ? 880 : 262); }
     if (U.zone === null) return;
   }
-  fight.breaks = breakTimes(U.zone);
+  const left = leftover(U.gear, Math.random);
+  fight.net?.m.send({ k: 'pick', g: U.gear, z: U.zone, l: left });
+  setupDone(fight, left);
+}
+/** Everything is picked: hand out the gear and the head start. */
+function setupDone(fight: ArenaFight, left: GearKind): void {
+  const U = fight.setup!, [p, r] = fight.gear, me = U.winner === 0;
+  fight.breaks = breakTimes(U.zone!);
   const first = me ? p : r, second = me ? r : p;
   first.kind = U.gear; first.cd = 0; first.recharge = GEAR.fast;
   // The reward for winning the run: their pick, ready now, and it recharges twice as fast.
-  second.kind = leftover(U.gear, Math.random); second.cd = second.recharge = GEAR.slow;
+  second.kind = left; second.cd = second.recharge = GEAR.slow;
   if (fight.missions) { fight.missions[U.winner].progress = U.head; fight.rivalShown = fight.missions[1].progress; }
   U.doneAt = fight.clock;
 }
@@ -810,10 +954,13 @@ function popEcho(fight: ArenaFight, host: ArenaHost, owner: 0 | 1, from: THREE.V
 }
 
 /** The echo goes up: the other fighter is thrown away from it. Its owner is never hurt. */
-function blowEcho(fight: ArenaFight, host: ArenaHost, owner: 0 | 1): void {
+function blowEcho(fight: ArenaFight, host: ArenaHost, owner: 0 | 1, told = false): void {
   const g = fight.gear[owner], K = GEAR.echo, v = owner === 0 ? 1 : 0, at = v === 0 ? host.position : fight.bot.body.position;
+  if (!told) fight.net?.m.send({ k: 'blow', mine: owner === 0 });
   g.life = 0; g.boom = K.boom; g.bx = g.x; g.by = g.y; g.bz = g.z;
   host.sound(70, .5, 'sawtooth', .1); host.sound(980, .1, 'square', .05); host.sound(490, .25, 'square', .05);
+  // What it does to the other player is for their machine to say.
+  if (fight.net && v === 1) return;
   const dx = at.x - g.x, dz = at.z - g.z, d = Math.hypot(dx, dz);
   if (!(v === 0 ? fight.player : fight.rival).alive || d > K.blast || Math.abs(at.y - EYE - g.y) > 3 || walled(fight, g.x, g.z, at.x, at.z)) return;
   if (d > 0.2) dir.set(dx / d, 0, dz / d); else dir.set(0, 0, 1);
@@ -828,6 +975,7 @@ function useGear(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   if (g.cd > 0 || (fight.state !== 'fight' && fight.state !== 'sudden')) { if (who === 0) host.sound(140, .08, 'square', .03); return; }
   const at = who === 0 ? host.position : fight.bot.body.position, yaw = who === 0 ? host.getYaw() : fight.bot.body.yaw, feet = at.y - EYE;
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  let along = false;
   const no = () => { if (who === 0) host.sound(140, .08, 'square', .03); };
   if (g.kind === 'echo') { if (g.filled < GEAR.echo.rate) { no(); return; } startEcho(g); g.fooled = Math.random() < GEAR.echo.fooled; g.life = GEAR.echo.life; }
   else {
@@ -844,17 +992,26 @@ function useGear(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
       // Boxes line up with the axes, so the wall takes the nearer one.
       const W = GEAR.wall, alongX = Math.abs(fz) >= Math.abs(fx);
       if (alongX) { g.x = at.x; g.z = at.z + Math.sign(fz) * W.ahead; } else { g.z = at.z; g.x = at.x + Math.sign(fx) * W.ahead; }
-      const hx = alongX ? W.half : W.thick, hz = alongX ? W.thick : W.half, o = who === 0 ? fight.bot.body.position : host.position;
-      g.box.min.set(g.x - hx, deck.top, g.z - hz); g.box.max.set(g.x + hx, deck.top + W.height, g.z + hz);
-      // The other fighter standing right there is moved to the far side, never caught inside.
-      if (Math.abs(o.x - g.x) < hx + 0.45 && Math.abs(o.z - g.z) < hz + 0.45 && o.y - EYE < deck.top + W.height && o.y > deck.top) { if (alongX) o.z = g.z + Math.sign(fz) * (hz + 0.5); else o.x = g.x + Math.sign(fx) * (hx + 0.5); }
-      host.colliders.push(g.box); fight.botColliders.push(g.box);
+      along = alongX; standWall(fight, host, who, alongX);
       g.life = W.life;
     }
   }
   g.cd = fight.dummy ? 2 : g.recharge;
+  if (who === 0 && fight.net) {
+    // The echo's recording goes along, so both of you see the same copy.
+    const cm = (v: number) => Math.round(v * 100) / 100, N = g.trail.length / 4;
+    fight.net.m.send({ k: 'use', g: g.kind, x: g.x, y: g.y, z: g.z, dx: g.dx, dz: g.dz, along, ...(g.kind === 'echo' ? { trail: Array.from({ length: g.length * 4 }, (_, i) => cm(g.trail[((g.from + (i >> 2)) % N) * 4 + (i & 3)])) } : {}) });
+  }
   // The echo is a secret: only its owner hears it go out.
   if (who === 0 || g.kind !== 'echo') { const v = who === 0 ? 1 : 0.7; host.sound(392, .1, 'triangle', .07 * v); host.sound(784, .22, 'triangle', .06 * v); }
+}
+
+/** A wall goes up where the gear says. The other fighter standing right there is moved to the far side, never caught inside. */
+function standWall(fight: ArenaFight, host: ArenaHost, who: 0 | 1, alongX: boolean): void {
+  const g = fight.gear[who], W = GEAR.wall, hx = alongX ? W.half : W.thick, hz = alongX ? W.thick : W.half, o = who === 0 ? fight.bot.body.position : host.position;
+  g.box.min.set(g.x - hx, g.y, g.z - hz); g.box.max.set(g.x + hx, g.y + W.height, g.z + hz);
+  if (Math.abs(o.x - g.x) < hx + 0.45 && Math.abs(o.z - g.z) < hz + 0.45 && o.y - EYE < g.y + W.height && o.y > g.y) { if (alongX) o.z = g.z + Math.sign(g.dz) * (hz + 0.5); else o.x = g.x + Math.sign(g.dx) * (hx + 0.5); }
+  host.colliders.push(g.box); fight.botColliders.push(g.box);
 }
 
 /** Both fighters' gear, one tick: recharge, expiry, pads, echoes, and who can see whom. */
@@ -876,7 +1033,7 @@ function gearTick(fight: ArenaFight, host: ArenaHost, dt: number): void {
     if (g.life > 0 && g.kind === 'echo') {
       moveEcho(g, dt);
       const near = Math.hypot(g.x - eye.x, g.z - eye.z);
-      if (near < GEAR.echo.touch && g.life < GEAR.echo.life - GEAR.echo.arm && Math.abs(eye.y - EYE - g.y) < 1.8 && (who === 0 ? fight.rival : fight.player).alive) blowEcho(fight, host, who);
+      if (!(fight.net && who === 0) && near < GEAR.echo.touch && g.life < GEAR.echo.life - GEAR.echo.arm && Math.abs(eye.y - EYE - g.y) < 1.8 && (who === 0 ? fight.rival : fight.player).alive) blowEcho(fight, host, who);
       else if (near < GEAR.echo.pop && Math.random() < dt * 1.2) g.fooled = false;
     }
     if (g.life > 0 && g.kind === 'pad') padTick(fight, host, who, dt);
@@ -905,6 +1062,7 @@ function padTick(fight: ArenaFight, host: ArenaHost, owner: 0 | 1, dt: number): 
   const g = fight.gear[owner], K = GEAR.pad;
   for (const who of [0, 1] as const) {
     g.again[who] = Math.max(0, g.again[who] - dt);
+    if (who === 1 && fight.net) continue;
     const f = who === 0 ? fight.player : fight.rival, pos = who === 0 ? host.position : fight.bot.body.position;
     if (!f.alive || g.again[who] > 0 || Math.hypot(pos.x - g.x, pos.z - g.z) > K.radius || Math.abs(pos.y - EYE - g.y) > 0.6) continue;
     g.again[who] = K.again;
@@ -940,6 +1098,7 @@ function applyHit(fight: ArenaFight, host: ArenaHost, victim: 0 | 1, direction: 
     const b = fight.bot.body;
     b.velocity.set(vx, vy, vz); b.grounded = false; b.coyote = 0; b.airJumps = 1; b.sliding = false;
     fight.bot.stun = HIT.stun; b.dashLock = Math.max(b.dashLock, HIT.dashLock);
+    if (fight.net) { const P = host.position; fight.net.m.send({ k: 'hit', id: fight.net.m.launched(), x: direction.x, z: direction.z, p: push, l: lift, n: kind, ax: P.x, az: P.z }); }
     fight.rivalFlash = 0.35;
     host.shake?.(0.45 + 0.15 * f.heat);
     host.note(kind + ' // RIVAL HIT' + (f.heat > 1.5 ? ' · HEAT ' + Math.round(scale * 100) + '%' : ''));
@@ -975,15 +1134,17 @@ function knockedOff(fight: ArenaFight, x: number, y: number, z: number): boolean
   return feet < lowest - 2.5 && !groundAt(L, x, z, fight.broken, 0.5);
 }
 
-function knockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
+/** `told`: online, what the other player says about their own fall. */
+function knockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1, told: { hit: boolean; stolen: number } | null = null): void {
   const f = who === 0 ? fight.player : fight.rival, other = who === 0 ? fight.rival : fight.player;
   const clock = fight.time + fight.sudden;
-  const hit = clock - f.lastHit < SELF_DESTRUCT_WINDOW;
+  const hit = told ? told.hit : clock - f.lastHit < SELF_DESTRUCT_WINDOW;
   f.alive = false; f.respawn = fight.dummy && who === 1 ? 1 : RESPAWN; f.falls++; f.windup = -1; f.heat = 0;
   if (fight.state === 'fight') other.score++;
   if (fight.dummy && who === 1) fight.bot.frozen = true;
   const stole = fight.missions?.[who === 0 ? 1 : 0].stolen ?? 0;
-  const extra = hit && fight.missions && fight.state === 'fight' && !(fight.howTo && fight.howTo.step < 2) ? missionKnockOff(fight, host, who) : '';
+  const extra = hit && fight.missions && fight.state === 'fight' && !(fight.howTo && fight.howTo.step < 2) ? missionKnockOff(fight, host, who, told?.stolen) : '';
+  if (who === 0) fight.net?.m.send({ k: 'off', hit, stolen: fight.missions![1].stolen - stole });
   if (fight.record) knocked(fight.record, who, hit, clock - f.lastHit, fight.missions![who === 0 ? 1 : 0].stolen - stole);
   if (fight.missions) fight.rivalShown = fight.missions[1].progress;
   host.slowMo?.(0.9);
@@ -1005,10 +1166,12 @@ function inZone(fight: ArenaFight, id: ZoneId, x: number, z: number): boolean {
 }
 
 /** Mission side of a knock-off by a hit: Ring Out credit and stolen progress. Returns a line for the player. */
-function missionKnockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1): string {
+function missionKnockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1, told?: number): string {
   const M = fight.missions!, by = who === 0 ? 1 : 0, f = who === 0 ? fight.player : fight.rival;
   const me = syncActors(fight, host)[by], ring = creditRingOut(M[by], zone => inZone(fight, zone, f.hitX, f.hitZ) || (me.alive && inZone(fight, zone, me.x, me.z)));
-  const stolen = f.hitOnStar ? stealProgress(M[who], M[by]) : 0;
+  // They know what they had: their bar here is only what they have let us see.
+  if (told) M[who].progress = Math.max(M[who].progress, told);
+  const stolen = told !== undefined ? (told > 0 ? stealProgress(M[who], M[by], told) : 0) : f.hitOnStar ? stealProgress(M[who], M[by]) : 0;
   f.hitOnStar = false;
   if (M[by].kind === 'beacon' && !fight.howTo) knockOffGain(M[by]);
   if (stolen > 0) { cue(fight, by === 0 ? 'gain' : 'loss'); host.sound(by === 0 ? 1175 : 196, .35, 'triangle', .08); return (by === 0 ? 'YOU STOLE ' : 'THEY STOLE ') + Math.round(stolen * 100) + '%'; }
@@ -1173,7 +1336,7 @@ function arenaResult(fight: ArenaFight, host: ArenaHost): GauntletResult {
   const p = fight.player, r = fight.rival, M = fight.missions;
   if (fight.howTo) return { title: 'YOU ARE READY.', time: Math.round(fight.howTo.total) + ' s', best: '', copy: 'Your star hops around: follow it. Every knock-off fills your bar too, so go and hit them.', splitsHtml: '' };
   // The fight already counted, so this is the rival waiting in the next one.
-  const next = host.rivalLevel && !fight.dummy && fight.winner !== 'draw' ? ` NEXT: RIVAL LEVEL ${host.rivalLevel() + RIVAL_LEVELS_DOWN + 1}, ${fight.winner === 'player' ? 'SHARPER' : 'EASIER'}.` : '';
+  const next = host.rivalLevel && !fight.dummy && !fight.online && fight.winner !== 'draw' ? ` NEXT: RIVAL LEVEL ${host.rivalLevel() + RIVAL_LEVELS_DOWN + 1}, ${fight.winner === 'player' ? 'SHARPER' : 'EASIER'}.` : '';
   const row = (who: string, m: MissionState | null, f: Fighter) => m
     ? `<div class="trial-split"><span>${who}</span><b>${Math.floor(m.progress * 100 + 1e-6)}% FULL</b><small>STOLE ${Math.round(m.stolen * 100)}% · BLUFFED ${Math.round(m.decoyTime)} S</small></div>`
     : `<div class="trial-split"><span>${who}</span><b>${f.score} KNOCK-OFFS</b><small>${f.falls} FALLS</small></div>`;

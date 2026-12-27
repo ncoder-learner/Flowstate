@@ -50,6 +50,12 @@ export function knocked(r: FightRecord, victim: 0 | 1, byHit: boolean, ago: numb
 }
 export function broke(r: FightRecord, zone: ZoneId): void { r.breaks.push({ at: r.count, zone }); }
 
+/** Online: which spot of theirs was real, told after the fight as pairs of fight time and spot. */
+export function setReal(r: FightRecord, who: 0 | 1, real: readonly number[]): void {
+  let k = 0;
+  for (let i = 0; i < r.count && real.length; i++) { while (k + 2 < real.length && real[k + 2] <= i / RATE) k += 2; r.data[i * STRIDE + who * F + 6] = real[k + 1]; }
+}
+
 const get = (r: FightRecord, at: number, who: number, k: number): number => r.data[Math.max(0, Math.min(r.count - 1, at)) * STRIDE + who * F + k];
 /** What fighter `who` stood on at a sample. */
 export function standing(r: FightRecord, at: number, who: 0 | 1): 'real' | 'fake' | '' { const on = get(r, at, who, 5); return on < 0 || !get(r, at, who, 4) ? '' : on === get(r, at, who, 6) ? 'real' : 'fake'; }

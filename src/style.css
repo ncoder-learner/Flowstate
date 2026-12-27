@@ -487,3 +487,10 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .reveal-cap b{display:block;font:800 clamp(30px,5vw,60px)/1 'Barlow Condensed',sans-serif;color:#fff;letter-spacing:.03em}
 .reveal-cap.final b{color:#ffe07a}
 .reveal-cap span{display:block;margin-top:10px;font-size:12px;letter-spacing:.16em;color:#c3ced8}
+/* Online 1v1: the invite code and the join box. */
+.online-code{font:800 clamp(48px,9vw,96px)/1 'Barlow Condensed',sans-serif;letter-spacing:.14em;color:#ffe07a;margin:18px 0 22px;user-select:all}
+.online-join{display:flex;gap:10px;width:min(330px,84vw);margin:18px 0 12px}
+.online-join.hidden,.online-code.hidden{display:none}
+.online-join input{flex:1;min-width:0;padding:12px 14px;background:rgba(5,11,18,.8);border:1px solid rgba(168,192,211,.35);border-radius:10px;color:#fff;font:700 20px/1 'Barlow Condensed',sans-serif;letter-spacing:.2em;text-transform:uppercase}
+.online-join button{min-height:46px;padding:0 20px;border:1px solid rgba(63,208,242,.5);border-radius:10px;background:rgba(63,208,242,.16);color:#e9faff;font:700 13px/1 inherit;letter-spacing:.1em;cursor:pointer}
+.online-join button:hover{background:rgba(63,208,242,.3)}

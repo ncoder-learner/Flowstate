@@ -147,3 +147,4 @@ export function runCheck(): boolean {
 }
 export { runRaceCheck } from './race-check';
 export { runArenaCheck } from './arena-check';
+export { runNetCheck } from './net-check';

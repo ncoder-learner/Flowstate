@@ -23,13 +23,23 @@ Product rules (plan §3, summarized):
 
 ## Current phase
 
-**Phase 5: Reveal and match flow** (Phase 4 approved 2026-12-27; built, waiting for the owner's playtest). When a fight ends, up to
+**Phase 6: Online 1v1** (Phase 5 approved 2026-12-27; built, waiting for the owner's playtest with a real second person). PLAY A FRIEND:
+a five-letter code or an invite link (`?join=CODE`), a bot game while you wait, both press PLAY, rematch, and a bot takes over if they leave.
+`src/game/net/NetMatch.ts` is the match link (its header says who decides what), `Online.ts` the rooms and WebRTC, `server/rooms.mjs` the
+relay for invite codes (built into `npm run dev` and `preview`; a static host needs it run elsewhere, `VITE_ROOMS_URL`; not deployed).
+Each player runs on side A of their own world and sees the other mirrored across z = 0 (z, yaw, north/south): keep the course and the arena
+symmetric. In the fight code `fight.net` is null against a bot. Rules: the attacker's screen decides whether a hit landed; each player's own
+machine decides their falls, star and bar; the host decides the clock, zone moves and the winner. Never send which spot is real before the
+fight is over, and check every incoming field in `readEvent`. No slow motion or hit-stop in a live online fight. Bump `NET_VERSION` when
+messages or rules change. `--only net` plays 72 fights over simulated bad connections: same winner, falls and bars on both sides, no host edge, no leak.
+Gate to Phase 7: online feels as good as offline.
+
+**Phase 5, reveal and match flow.** When a fight ends, up to
 three moments replay from outside (about 15 s, any key skips; the owner asked for longer clips): the best steal, bluff or knock-off, and always the winning one last.
 Every spot is labelled REAL or FAKE, with one caption. `Reveal.ts` records the fight (`fight.record`, 30 samples a second), picks the
 clips (`pickMoments`) and plays them; nothing may read the record while the fight is on. `host.view` is its camera. No reveal for HOW TO
 PLAY or the dummy. Then a short result card; REMATCH is the button, Enter or R, and goes straight to the countdown. The checker holds
 the clips to the truth (a steal shows a real spot, a bluff a fake) and the length to about 15 s.
-Gate to Phase 6: a full match is fun start to finish.
 
 **Phase 4, setup and gear.** After the run its winner picks
 one of four items and which zone breaks first (keys 1-4; their lead is their time, 4-10 s, untimed in a player's first
