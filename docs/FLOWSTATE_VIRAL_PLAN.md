@@ -82,7 +82,10 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 - The first finisher picks:
   - one gear item, and
   - which arena zone collapses first.
-- The second finisher spawns with whatever gear is left and watches the setup happen.
+- The second finisher spawns with whatever gear is left (one of the three, at random) and watches the setup happen.
+- As built (2026-12-26): at least 4 s to pick, and no timer in a player's first 3 fights. The winner's gear is ready at
+  once and recharges in 9 s; the loser's starts empty and takes 18 s. The winner also starts with 6 to 15% of their bar,
+  more for a bigger lead. Without these, winning the run was worth almost nothing in simulated fights.
 
 ### 4. The Arena
 - Knockback only: kinetic pulse, dash hits, slide-tackle. Getting knocked off the arena means a short
@@ -99,18 +102,18 @@ Match = one round (race, arena, result), about 2.5 minutes, then REMATCH. No bes
 
 ### Mission numbers
 - Attacking must always pay (Neal, 2026-12-26: "you kinda just stand there, almost no reason to attack"):
-  - The star fills in 30 s in total, but **hops** to another of your spots after every 3 s on it.
-  - **Every knock-off by a hit fills 45% of your bar**; off their real spot it also steals up to 35% of theirs.
+  - The star fills in 40 s in total, but **hops** to another of your spots after every 3 s on it.
+  - **Every knock-off by a hit fills 30% of your bar**; off their real spot it also steals up to 20% of theirs.
   - Hits build heat that barely fades until a knock-off, so each one launches further.
-  - Spots sit near outer edges. The rival hunts you. It dashes to close the gap and keeps chasing when your star hops.
+  - All six spots share one zone and move together every 12 s, so the fight stays in one place. The rival hunts you. It dashes to close the gap and keeps chasing when your star hops.
   - At equal skill attacking must win more than guarding the star (`check:gauntlet` compares them).
 - When a zone breaks, its spots move to a surviving zone and the bar is kept.
 - No overcharge. Target: most fights end in 40 to 70 s and under 10% reach sudden death.
 - **Switched off, code kept** (owner decision, 2026-12-26: too much to read and learn at once): High Ground,
   Ring Out, Courier, Puppet. Do not deal them again unless Neal asks.
 
-### v1 gear (pick one)
-- **Bounce pad**: place it once, launches anyone who steps on it.
+### v1 gear (pick one; one key, F; each recharges instead of being used once)
+- **Bounce pad**: launches anyone who steps on it, the way its owner was facing.
 - **Wall**: raise one temporary barrier.
 - **Glitch field**: a zone that hides whoever stands in it from the opponent's view.
 - **Echo decoy**: spawns a ghost of you replaying your last few seconds of movement to fake an objective.

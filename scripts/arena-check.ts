@@ -25,8 +25,9 @@
 import * as THREE from 'three';
 import { buildArenaCourse } from '../src/game/arena/ArenaCourse';
 import { ArenaBot, FIGHT_PROFILES, RIVAL_LEVELS, RIVAL_LEVELS_DOWN, type FightProfile } from '../src/game/arena/ArenaBot';
-import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaHost, missionView } from '../src/game/arena/ArenaFight';
+import { DASH_HIT, HEAT_MAX_SCALE, HIT, PULSE, startArenaFight, TACKLE, updateArenaFight, type ArenaFight, type ArenaHost, missionView } from '../src/game/arena/ArenaFight';
 import { BEACON, dealMissions, KNOCK_OFF, MISSION_KINDS, moveObjectives, STEAL, type MissionKind, type MissionState } from '../src/game/arena/Missions';
+import { breakTimes, BREAK_CHOICES, GEAR, GEAR_KINDS } from '../src/game/arena/Gear';
 import { ARENA_DASH, ARENA_LAYOUT, BREAK_WARNING, FIGHT_TIME, RAMP_INSET, RAMP_MAX_GRADE, type ArenaLayout, type ZoneId } from '../src/game/arena/ArenaLayout';
 import { RACE_LAYOUT } from '../src/game/race/RaceCourse';
 import { bodyHits } from '../src/game/MoveCollide';
@@ -97,7 +98,7 @@ function knockRecover(layout: ArenaLayout, x: number, z: number, dx: number, dz:
 }
 
 /** One fight, a DECENT stand-in for the player. */
-export function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfile = DECENT, missions: { player?: MissionKind; rival?: MissionKind } = {}, level = 0) {
+export function simFight(rival: BotDifficulty, seed: number, playerProfile: FightProfile = DECENT, missions: { player?: MissionKind; rival?: MissionKind } = {}, level = 0, setup: { winner: 0 | 1; lead: number; gear?: number } | null = { winner: (Math.floor(seed / 95028) % 2) as 0 | 1, lead: 5 }) {
   let s = seed;
   const realRandom = Math.random;
   Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -119,13 +120,14 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
       pulsePressed: () => { const w = me.wantPulse; me.wantPulse = false; return w; },
       isSliding: () => me.body.sliding, dashAge: () => me.dashAge(), stun: (t, lock) => { me.stun = Math.max(me.stun, t); if (lock) me.body.dashLock = Math.max(me.body.dashLock, lock); },
       dashFromGround: () => me.body.dashFromGround, dashReady: () => me.body.canDash(), rivalLevel: () => level,
+      gearPressed: () => { const w = me.wantGear; me.wantGear = false; return w; }, digitPressed: () => setup?.gear ?? 1 + Math.floor(Math.random() * 4),
     };
-    const f = startArenaFight(host, course, rival, new THREE.Group(), new THREE.Mesh(), 'CHECK', 'check', { missions });
+    const f = startArenaFight(host, course, rival, new THREE.Group(), new THREE.Mesh(), 'CHECK', 'check', { missions, setup: setup ?? undefined }); me.side = 0;
     const kinds = f.missions!.map(m => m.kind);
     let ticks = 0;
     while (f.state !== 'done' && ticks < 120 * 200) {
       if ((f.state === 'fight' || f.state === 'sudden') && f.player.alive) {
-        const sense = { ...f.sense, player: f.bot.body.position, playerVel: f.bot.body.velocity, playerAlive: f.rival.alive, playerWindup: f.rival.windup >= 0, playerDashing: f.bot.dashAge() >= 0 && f.bot.dashAge() < 0.35, pulseReady: f.player.pulseCd <= 0 && f.player.windup < 0, mission: missionView(f, 0) };
+        const sense = { ...f.sense, player: f.seen[1], gear: f.gear[0].cd <= 0 ? f.gear[0].kind : null, playerVel: f.bot.body.velocity, playerAlive: f.rival.alive, playerWindup: f.rival.windup >= 0, playerDashing: f.bot.dashAge() >= 0 && f.bot.dashAge() < 0.35, pulseReady: f.player.pulseCd <= 0 && f.player.windup < 0, mission: missionView(f, 0) };
         me.update(DT, sense);
       }
       updateArenaFight(f, host, DT);
@@ -135,7 +137,7 @@ export function simFight(rival: BotDifficulty, seed: number, playerProfile: Figh
       ticks++;
     }
     quiet = Math.max(quiet, f.time - lastHit);
-    return { quiet, near: near / Math.max(1, f.time), hits, kinds, time: f.time, sudden: f.sudden > 0, progress: f.missions!.map(m => m.progress), stolen: f.missions!.map(m => m.stolen), decoy: f.missions!.map(m => m.decoyTime), done: f.state === 'done', winner: f.winner, reason: f.winReason, firstHit, score: [f.player.score, f.rival.score], falls: [f.player.falls, f.rival.falls], selfDestructs };
+    return { gear: f.gear.map(g => g.kind), setup: f.setup, quiet, near: near / Math.max(1, f.time), hits, kinds, time: f.time, sudden: f.sudden > 0, progress: f.missions!.map(m => m.progress), stolen: f.missions!.map(m => m.stolen), decoy: f.missions!.map(m => m.decoyTime), done: f.state === 'done', winner: f.winner, reason: f.winReason, firstHit, score: [f.player.score, f.rival.score], falls: [f.player.falls, f.rival.falls], selfDestructs };
   } finally { Math.random = realRandom; }
 }
 
@@ -207,11 +209,56 @@ function spotChecks(fail: (m: string) => void): void {
   if (times[9] > 60) fail('HOW TO PLAY takes over a minute');
 }
 
-export function runArenaCheck(quick = false): boolean {
+/** Phase 4: the setup picks what the keys say, each item does its job, and whichever zone breaks first the arena holds together. */
+function gearChecks(fail: (m: string) => void): void {
+  for (const first of BREAK_CHOICES) {
+    const at = breakTimes(first), gone = new Set<ZoneId>(); let prev = 0;
+    for (const z of [...BREAK_CHOICES].sort((a, b) => at[a] - at[b])) { if (at[z] - prev < BREAK_WARNING) fail(`${first} first: ${z} breaks too soon after the last`); prev = at[z]; gone.add(z); if (!connected(ARENA_LAYOUT, gone)) fail(`${first} first: the arena splits after ${z}`); }
+  }
+  /** The player (standing still) wins the run and picks `gear`; into the fight, the two put where the test wants them on the core. */
+  const stage = (gear: number, zone = 1) => {
+    const t = testHost([]), keys = [gear, zone]; let use = false, pulse = false; const live: { f?: ArenaFight } = {};
+    Object.assign(t.host, { digitPressed: () => live.f?.state === 'setup' && live.f.clock > 0.1 ? keys.shift() ?? 0 : 0, gearPressed: () => { const u = use; use = false; return u; }, pulsePressed: () => { const p = pulse; pulse = false; return p; }, getYaw: () => 0 });
+    const f = startArenaFight(t.host, t.course, 'normal', new THREE.Group(), new THREE.Mesh(), '', '', { setup: { winner: 0, lead: 5 } });
+    live.f = f; f.bot.frozen = true;
+    for (let i = 0; i < 2400 && f.state !== 'fight'; i++) updateArenaFight(f, t.host, DT);
+    const c = ARENA_LAYOUT.core, put = (dz: number) => { t.pos.set(c.x, c.top + EYE, 3); f.bot.place(c.x, c.top, 3 - dz, Math.PI); };
+    put(4);
+    return { f, put, pos: t.pos, vel: t.host.velocity, use: () => { use = true; }, pulse: () => { pulse = true; }, run: (s: number) => { for (let i = 0; i < s / DT; i++) updateArenaFight(f, t.host, DT); } };
+  };
+  const out: string[] = [];
+  const pad = stage(1, 3); pad.put(9); pad.use(); pad.run(0.7);
+  if (pad.f.gear[0].kind !== 'pad' || pad.f.breaks.south !== 12 || pad.f.gear[1].kind === 'pad' || !pad.f.gear[1].kind) fail('the setup does not follow the keys');
+  if (pad.f.gear[0].cd <= 0 || pad.f.gear[1].cd <= pad.f.gear[0].cd) fail('the run winner must have gear first and recharge faster');
+  if (pad.f.missions![0].progress <= 0 || pad.f.missions![1].progress > 0) fail('the run winner must start with a head start');
+  const g = pad.f.gear[0]; pad.f.bot.place(g.x, g.y, g.z, 0); const z0 = pad.f.bot.body.position.z; pad.run(0.5);
+  out.push(`pad throws ${(z0 - pad.f.bot.body.position.z).toFixed(1)} m in 0.5 s`);
+  if (z0 - pad.f.bot.body.position.z < 3 || pad.f.rival.heat <= 0) fail('the bounce pad does not throw the rival');
+  const free = stage(2); free.pulse(); free.run(0.3); const wall = stage(2); wall.use(); wall.run(0.1); wall.pulse(); wall.run(0.3);
+  out.push(`a pulse ${wall.f.rival.heat > 0 ? 'goes through' : 'stops at'} the wall`);
+  if (free.f.rival.heat <= 0 || wall.f.rival.heat > 0) fail('the wall must stop a pulse that would have hit');
+  wall.run(GEAR.wall.life); if (wall.f.botColliders.includes(wall.f.gear[0].box)) fail('the wall stays solid after it is gone');
+  const hide = stage(3); hide.put(9); hide.run(0.05); hide.use(); hide.run(0.1); const seen = hide.f.sense.player.x; hide.pos.x += 3; hide.run(0.1);
+  out.push(`in the glitch field the rival ${hide.f.sense.player.x === seen ? 'loses sight of you' : 'STILL SEES YOU'}`);
+  if (!hide.f.hidden[0] || hide.f.sense.player.x !== seen) fail('the rival can see into a glitch field');
+  hide.pos.x += 5; hide.run(0.1); if (hide.f.hidden[0]) fail('still hidden outside the glitch field');
+  const echo = stage(4); const M = echo.f.missions![0], n = M.nodes[0]; echo.pos.set(n.x, n.top + EYE, n.z); echo.run(4.2); echo.use(); echo.run(0.05); echo.pos.set(ARENA_LAYOUT.core.x, ARENA_LAYOUT.core.top + EYE, 3); const bar = M.progress; echo.run(0.5);
+  out.push(`the echo ${echo.f.occupied[0] ? 'lights your spot' : 'DOES NOT LIGHT THE SPOT'}`);
+  if (!echo.f.occupied[0]) fail('the echo does not light up the spot it stands on');
+  if (M.progress !== bar) fail('an echo must not fill the bar');
+  console.log('  gear: ' + out.join(' · ') + ' · any zone can break first');
+}
+
+/** The check in parts that do not depend on each other, so they can run side by side (scripts/check-gauntlet.mjs). */
+export const ARENA_PARTS = ['rules', 'fights', 'skill', 'run'] as const;
+export type ArenaPart = typeof ARENA_PARTS[number];
+export function runArenaCheck(part?: ArenaPart): boolean {
+  const want = (p: ArenaPart) => !part || part === p;
   const L = ARENA_LAYOUT;
   let ok = true;
   const fail = (m: string) => { ok = false; console.log('  FAIL ' + m); };
   const Z = (id: ZoneId) => L.zones.find(z => z.id === id)!;
+  if (want('rules')) {
   console.log(`\nArena: ${L.zones.length} zones, ${L.ramps.length} ramps · fight ${FIGHT_TIME} s · break warning ${BREAK_WARNING} s`);
 
   // Landing zone = the race's finish deck.
@@ -345,7 +392,6 @@ export function runArenaCheck(quick = false): boolean {
     if (fails.length) fail('the bot cannot reach the player: ' + fails.join(', '));
   }
 
-  if (quick) { console.log(ok ? 'Arena quick check passed' : 'Arena quick check FAILED'); return ok; }
   // Missions: the deal and the moves.
   {
     let s = 77; const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -387,9 +433,12 @@ export function runArenaCheck(quick = false): boolean {
     if (!same) fail("the bot's movement depends on which of the player's spots is real");
   }
   spotChecks(fail);
+  gearChecks(fail);
+  }
   // Bot against bot. Normal gets more fights: its length is a gate.
   const E = Number(process.env.ARENA_N) || 100, count = (d: BotDifficulty) => d === 'normal' ? E * 3 : E;
   const pct = (x: number, n: number) => (x / n * 100).toFixed(0) + '%';
+  if (want('fights')) {
   console.log(`  bot against bot (player side = DECENT, a stand-in for a decent player; simulated, not a playtest) · ${BEACON.seconds} s on the star fills the bar, a steal takes up to ${STEAL.share * 100}%:`);
   const target: Record<BotDifficulty, [number, number]> = { easy: [0, 0.35], normal: [0.5, 0.75], hard: [0.65, 0.95] };
   for (const d of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
@@ -410,7 +459,8 @@ export function runArenaCheck(quick = false): boolean {
     if (d === 'normal' && mid / N < 0.5) fail(`only ${pct(mid, N)} of Normal fights end between 40 and 70 s (want half or more)`);
     if (rate < target[d][0] || rate > target[d][1]) fail(`${d} win rate against DECENT ${(rate * 100).toFixed(0)}% is outside ${target[d][0] * 100}-${target[d][1] * 100}%`);
   }
-  {
+  }
+  if (want('skill')) {
     const N = E, won = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) if (simFight('normal', (11 + i * 12) * 7919, who).winner === 'player') w++; return w / N; };
     const camp = won(CAMPER), guard = won(GUARD), attack = won(ATTACKER), p = (v: number) => (v * 100).toFixed(0) + '%';
     console.log(`    equal skill against normal: standing on the star wins ${p(camp)}, standing and pulsing back ${p(guard)}, attacking ${p(attack)}`);
@@ -423,14 +473,26 @@ export function runArenaCheck(quick = false): boolean {
     if (camp > 0.2) fail(`standing on the star without fighting wins ${p(camp)} (want 20% or less)`);
     if (attack < guard + 0.05) fail(`attacking (${p(attack)}) must win more than guarding the star (${p(guard)})`);
   }
-  for (const d of ['normal', 'hard'] as BotDifficulty[]) {
+  if (want('run')) {
+    const N = E, p = (v: number) => (v * 100).toFixed(0) + '%';
+    // Phase 4's gate: winning the run clearly matters, for an average player and for a sharp one.
+    const after = (winner: 0 | 1) => { let w = 0; for (const who of [DECENT, ATTACKER]) for (let i = 0; i < N; i++) if (simFight('normal', (11 + i * 12) * 7919, who, {}, 0, { winner, lead: 5 }).winner === 'player') w++; return w / (2 * N); };
+    const up = after(0), down = after(1);
+    console.log(`    the run matters: a player who won it wins ${p(up)} of the fights, one who lost it ${p(down)}`);
+    if (up < down + 0.08) fail('winning the run must be worth 8 points or more');
+    if (up > down + 0.35) fail('winning the run decides the fight (over 35 points)');
+    const by = GEAR_KINDS.map((_, k) => { let w = 0; for (const who of [DECENT, ATTACKER]) for (let i = 0; i < N >> 1; i++) if (simFight('normal', (11 + i * 12) * 7919, who, {}, 0, { winner: 0, lead: 5, gear: k + 1 }).winner === 'player') w++; return w / (2 * (N >> 1)); });
+    console.log(`    by gear picked: ${GEAR_KINDS.map((k, i) => k + ' ' + p(by[i])).join(' · ')}`);
+    if (Math.max(...by) - Math.min(...by) > 0.3) fail('one gear item is far better than another');
+  }
+  if (want('fights')) for (const d of ['normal', 'hard'] as BotDifficulty[]) {
     const N = E >> 1, rate = (who: FightProfile) => { let w = 0; for (let i = 0; i < N; i++) { const f = simFight(d, (11 + i * 12) * 7919, who); w += f.winner === 'player' ? 1 : f.winner === 'draw' ? 0.5 : 0; } return (w / N * 100).toFixed(0) + '%'; };
     console.log(`    dash + pulse combo player against ${d}: wins ${rate(COMBO)} of ${N} (the same dashes with no pulse: ${rate(DASH_ONLY)})`);
   }
-  {
+  if (want('fights')) {
     const mirror = Array.from({ length: 6 }, (_, i) => simFight('normal', (5 + i * 9) * 104729, FIGHT_PROFILES.normal));
     console.log(`    normal vs normal (sanity): rival wins ${mirror.filter(f => f.winner === 'rival').length}/6 · scores ${mirror.map(f => f.score.join('-')).join(' ')}`);
   }
-  console.log(ok ? '\nArena check PASSED' : '\nArena check FAILED');
+  console.log(ok ? `\nArena check PASSED${part ? ' (' + part + ')' : ''}` : `\nArena check FAILED${part ? ' (' + part + ')' : ''}`);
   return ok;
 }

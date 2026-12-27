@@ -40,6 +40,7 @@ import type { ArenaCourse } from './ArenaCourse';
 import { BREAK_WARNING, FIGHT_TIME, groundAt, rampAt, zoneAt, type ArenaZone, type ZoneId } from './ArenaLayout';
 import { HOWTO, HOWTO_DONE, HOWTO_LINES, howToMissions, howToStart, newHowTo, type HowToState } from './HowTo';
 import { BEACON, creditRingOut, dealMissions, KNOCK_OFF, knockOffGain, missionCount, MOVE_EVERY, moveObjectives, nextGroupZone, onNode, placeGroup, stealProgress, tickMission, onStar, type MissionActor, type MissionEvent, type MissionKind, type MissionState, type MissionView } from './Missions';
+import { breakTimes, BREAK_CHOICES, buildGearMeshes, clearTrail, crossesBox, GEAR, GEAR_KINDS, GEAR_TEXT, headStart, leftover, moveEcho, newGear, recordTrail, SETUP, startEcho, type GearKind, type GearMeshes, type GearState } from './Gear';
 import { buildMissionMarkers, type MissionMarkers } from './MissionMarkers';
 
 /** What the fight needs from main.ts beyond the race host (all optional: headless hosts skip them). */
@@ -59,6 +60,9 @@ export interface ArenaHooks {
   hitstop?(seconds: number): void;
   /** A fresh key or click since the last call (consumes it). */
   keyPressed?(): boolean;
+  /** The gear key, and a number key 1 to 4 (0 = none), since the last call (consumes them). */
+  gearPressed?(): boolean;
+  digitPressed?(): number;
   /** Fights this player has started before, and one more now. */
   fightsPlayed?(): number;
   countFight?(): void;
@@ -73,6 +77,8 @@ export interface ArenaOptions {
   howTo?: boolean;
   /** Tests: fix the mission kinds. */
   missions?: { player?: MissionKind; rival?: MissionKind };
+  /** Phase 4: who won the run (0 player, 1 rival) and by how much. Without it there is no setup and no gear. */
+  setup?: { winner: 0 | 1; lead: number; /** No run was run: no head start. */ practice?: boolean };
 }
 export type ArenaHost = GauntletHost & ArenaHooks;
 
@@ -119,7 +125,7 @@ export interface ArenaFight {
   course: ArenaCourse;
   bot: ArenaBot;
   difficulty: BotDifficulty;
-  state: 'intro' | 'ready' | 'countdown' | 'fight' | 'sudden' | 'done';
+  state: 'intro' | 'ready' | 'setup' | 'countdown' | 'fight' | 'sudden' | 'done';
   /** Seconds in the current state (intro, countdown) and the fight clock. */
   clock: number; time: number; sudden: number;
   player: Fighter; rival: Fighter;
@@ -162,6 +168,16 @@ export interface ArenaFight {
   burst: { ring: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number; size: number };
   /** The rival's outline: the more hits they carry, the thicker and hotter, and the further the next one throws them. */
   heatGlow: THREE.Mesh; heatMat: THREE.MeshBasicMaterial;
+  /** The setup: who picks, the seconds they have (Infinity in a player's first fights), what is picked so far, and when it was all done. */
+  setup: { winner: 0 | 1; limit: number; head: number; gear: GearKind | null; zone: ZoneId | null; doneAt: number } | null;
+  gear: [GearState, GearState]; gearMeshes: GearMeshes;
+  /** When each zone breaks in this fight. */
+  breaks: Record<ZoneId, number>;
+  /** Where each fighter appears to be to the other: [player, rival]. Stale while hidden in a glitch field, the echo's place while fooled. */
+  seen: [THREE.Vector3, THREE.Vector3]; hidden: [boolean, boolean];
+  /** The player's true position (sense.player is only what the rival sees). */
+  playerPos: THREE.Vector3;
+  rivalOnSpot: boolean;
   /** This fight waits for a key first. */
   waits: boolean;
   howTo: HowToState | null;
@@ -197,12 +213,16 @@ export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty
   const burstMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
   const burstRing = new THREE.Mesh(ringGeometry, burstMat);
   burstRing.visible = false; host.scene.add(burstRing);
+  const gearMeshes = buildGearMeshes(host.scene, rivalMesh);
   // An outline: the body's own shape, a little bigger, drawn inside out.
   const heatMat = new THREE.MeshBasicMaterial({ color: 0xe17430, side: THREE.BackSide });
   const heatGlow = new THREE.Mesh(rivalBody.geometry, heatMat);
   heatGlow.visible = false; rivalBody.add(heatGlow);
   disposables.push(burstMat, heatMat);
+  const waits = !options.dummy && !options.howTo && (host.fightsPlayed?.() ?? PAUSED_FIGHTS) < PAUSED_FIGHTS;
   const fight: ArenaFight = {
+    setup: options.setup && !options.dummy && !options.howTo ? { winner: options.setup.winner, limit: waits ? Infinity : Math.min(SETUP.max, Math.max(SETUP.min, options.setup.lead)), head: options.setup.practice ? 0 : headStart(options.setup.lead), gear: null, zone: null, doneAt: -1 } : null,
+    gear: [newGear(), newGear()], gearMeshes, breaks: breakTimes('landing'), seen: [new THREE.Vector3(), new THREE.Vector3()], hidden: [false, false], playerPos: new THREE.Vector3(), rivalOnSpot: false,
     rivalShown: 0, burst: { ring: burstRing, mat: burstMat, t: BURST_TIME, size: 1 }, heatGlow, heatMat,
     course, bot, difficulty, state: 'intro', clock: 0, time: 0, sudden: 0,
     player: fighter(), rival: fighter(),
@@ -216,7 +236,7 @@ export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty
     missions: null, markers: null, missionCue: '', missionCueTime: 0,
     actors: [{ x: 0, y: 0, z: 0, alive: true }, { x: 0, y: 0, z: 0, alive: true }],
     occupied: [false, false, false, false, false, false], spotTick: 0, moveIn: MOVE_EVERY, alarm: false,
-    waits: !options.dummy && !options.howTo && (host.fightsPlayed?.() ?? PAUSED_FIGHTS) < PAUSED_FIGHTS, howTo: options.howTo ? newHowTo() : null,
+    waits, howTo: options.howTo ? newHowTo() : null,
     starts: startSpots(course.layout),
   };
   if (options.howTo) {
@@ -229,7 +249,7 @@ export function startArenaFight(host: ArenaHost, course: ArenaCourse, difficulty
     for (let i = 0; i < 3; i++) { fight.markers.show(0, i, i === 0); fight.markers.show(1, i, false); }
     fight.markers.setVisible(true);
     fight.state = 'fight'; fight.banner = ''; fight.bannerTime = 0;
-  } else if (fight.dummy) bot.frozen = true;
+  } else if (fight.dummy) { bot.frozen = true; fight.gear[0].kind = 'pad'; }
   else {
     fight.missions = dealMissions(course.layout, Math.random, options.missions);
     fight.markers = buildMissionMarkers(host.scene, fight.missions);
@@ -248,7 +268,8 @@ export function missionView(fight: ArenaFight, who: 0 | 1): MissionView | null {
 }
 
 export function disposeArenaFight(fight: ArenaFight, host: ArenaHost): void {
-  fight.markers?.dispose();
+  fight.markers?.dispose(); fight.gearMeshes.dispose();
+  dropWall(fight, host, 0); dropWall(fight, host, 1);
   for (const p of fight.pulseFx) host.scene.remove(p.ring);
   for (const a of fight.arcFx) host.scene.remove(a.line);
   host.scene.remove(fight.burst.ring); fight.rivalBody.remove(fight.heatGlow);
@@ -272,30 +293,30 @@ function yawToward(x: number, z: number, tx: number, tz: number): number { retur
 /** Live zones in break order, and the next one to break (or null). */
 function nextBreak(fight: ArenaFight): ArenaZone | null {
   let next: ArenaZone | null = null;
-  for (const z of fight.course.layout.zones) if (!fight.broken.has(z.id) && isFinite(z.breaksAt) && (!next || z.breaksAt < next.breaksAt)) next = z;
+  for (const z of fight.course.layout.zones) if (!fight.broken.has(z.id) && isFinite(fight.breaks[z.id]) && (!next || fight.breaks[z.id] < fight.breaks[next.id])) next = z;
   return next;
 }
 
 export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number): void {
   const pos = host.position, b = fight.bot.body, L = fight.course.layout;
   fight.course.update(dt);
-  fight.clock += dt;
+  fight.clock += dt; fight.playerPos.copy(pos);
   if (fight.bannerTime > 0) fight.bannerTime -= dt;
   updateFx(fight, dt);
   if (fight.missionCueTime > 0) { fight.missionCueTime -= dt; if (fight.missionCueTime <= 0) fight.missionCue = ''; }
   fight.markers?.update(dt, pos, fight.occupied);
 
-  if (fight.state === 'intro' || fight.state === 'ready' || fight.state === 'countdown') {
+  if (fight.state === 'intro' || fight.state === 'ready' || fight.state === 'setup' || fight.state === 'countdown') {
     // Both wait at their spawns.
     placeAtSpawnsHold(fight, host);
     if (fight.state === 'intro' && fight.clock >= INTRO) {
-      fight.clock = 0; fight.state = fight.waits ? 'ready' : 'countdown';
+      fight.clock = 0; fight.state = fight.waits ? 'ready' : fight.setup ? 'setup' : 'countdown'; host.digitPressed?.();
       host.keyPressed?.();
       host.sound(440, .12, 'sine', .06);
     } else if (fight.state === 'ready') {
       // The goal is on screen and nothing moves until the player says so.
-      if (host.keyPressed?.() && fight.clock > KEY_IGNORE) { fight.state = 'countdown'; fight.clock = 0; host.sound(660, .12, 'sine', .06); }
-    }
+      if (host.keyPressed?.() && fight.clock > KEY_IGNORE) { fight.state = fight.setup ? 'setup' : 'countdown'; fight.clock = 0; host.digitPressed?.(); host.sound(660, .12, 'sine', .06); }
+    } else if (fight.state === 'setup') setupTick(fight, host);
     else if (fight.state === 'countdown') {
       const n = Math.ceil(COUNTDOWN - fight.clock), before = Math.ceil(COUNTDOWN - fight.clock + dt);
       if (n !== before && n > 0) host.sound(440, .12, 'sine', .06);
@@ -309,7 +330,7 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
     }
     zoneLooks(fight);
     syncRivalMesh(fight, dt);
-    host.pulsePressed?.();
+    host.pulsePressed?.(); host.gearPressed?.();
     return;
   }
 
@@ -328,13 +349,14 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   if (fight.state === 'fight' && !fight.dummy) {
     fight.time += dt;
     for (const z of L.zones) {
-      if (fight.broken.has(z.id) || !isFinite(z.breaksAt)) continue;
-      if (fight.time >= z.breaksAt - BREAK_WARNING && !fight.warn.has(z.id)) {
+      const at = fight.breaks[z.id];
+      if (fight.broken.has(z.id) || !isFinite(at)) continue;
+      if (fight.time >= at - BREAK_WARNING && !fight.warn.has(z.id)) {
         fight.warn.add(z.id);
         host.note(z.name + ' BREAKS IN ' + BREAK_WARNING + ' S // GET OFF IT');
         host.sound(330, .2, 'square', .05);
       }
-      if (fight.time >= z.breaksAt) breakZone(fight, host, z);
+      if (fight.time >= at) breakZone(fight, host, z);
     }
     if (fight.time >= FIGHT_TIME) {
       fight.state = 'sudden'; fight.sudden = 0;
@@ -365,12 +387,18 @@ export function updateArenaFight(fight: ArenaFight, host: ArenaHost, dt: number)
   // --- Fighters: timers, the bot, pulses ---
   tickFighter(fight.player, dt); tickFighter(fight.rival, dt);
   const sense = fight.sense;
-  sense.player.copy(pos); sense.playerVel.copy(host.velocity);
-  sense.playerAlive = fight.player.alive; sense.playerWindup = fight.player.windup >= 0;
+  gearTick(fight, host, dt);
+  // The rival only knows what it can see: where the player was before a glitch field hid them, or their echo.
+  const blind = fight.hidden[0] || fooledBy(fight, 0);
+  sense.player.copy(fight.seen[0]); if (blind) sense.playerVel.set(0, 0, 0); else sense.playerVel.copy(host.velocity);
+  sense.playerAlive = fight.player.alive; sense.playerWindup = !blind && fight.player.windup >= 0;
   const pDash = host.dashAge?.() ?? -1;
-  sense.playerDashing = pDash >= 0 && pDash < DASH_HIT.maxAge;
+  sense.playerDashing = !blind && pDash >= 0 && pDash < DASH_HIT.maxAge;
   sense.pulseReady = fight.rival.pulseCd <= 0 && fight.rival.windup < 0;
+  sense.gear = fight.gear[1].cd <= 0 ? fight.gear[1].kind : null;
   if (fight.rival.alive) fight.bot.update(dt, sense);
+  if (host.gearPressed?.() && fight.player.alive) useGear(fight, host, 0);
+  if (fight.bot.wantGear && fight.rival.alive) useGear(fight, host, 1);
 
   // Pulse input and charge.
   if (host.pulsePressed?.() && fight.player.alive) {
@@ -410,6 +438,7 @@ function completeMission(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
 
 function cue(fight: ArenaFight, kind: 'gain' | 'loss'): void { fight.missionCue = kind; fight.missionCueTime = 0.9; }
 
+const echoActor: MissionActor = { x: 0, y: 0, z: 0, alive: true };
 /**
  * Who stands on which of their spots: the flare and the hum everyone gets. It must never look at `real`
  * for the other fighter's benefit (scripts/arena-check.ts compares a real and a fake visit). The player
@@ -421,6 +450,15 @@ function spotsTick(fight: ArenaFight, host: ArenaHost, dt: number): void {
   for (let i = 0; i < 3; i++) {
     o[i] = onNode(M[0].nodes[i], a[0]); if (o[i]) mine = i;
     o[i + 3] = onNode(M[1].nodes[i], a[1]); if (o[i + 3]) theirs = i;
+  }
+  fight.rivalOnSpot = theirs >= 0;
+  // Nothing shows of a rival hidden in a glitch field; an echo lights a spot up just as they would.
+  if (fight.hidden[1]) { o[3] = o[4] = o[5] = false; theirs = -1; }
+  for (const who of [0, 1] as const) {
+    const g = fight.gear[who];
+    if (g.kind !== 'echo' || g.life <= 0) continue;
+    echoActor.x = g.x; echoActor.y = g.y + EYE; echoActor.z = g.z;
+    for (let i = 0; i < 3; i++) if (onNode(M[who].nodes[i], echoActor)) { o[who * 3 + i] = true; if (who) theirs = i; }
   }
   if (mine < 0 && theirs < 0) { fight.spotTick = 0; return; }
   fight.spotTick -= dt;
@@ -485,7 +523,7 @@ function missionsTick(fight: ArenaFight, host: ArenaHost, dt: number): boolean {
   const alarm = M[1].progress > ALMOST_DONE;
   if (alarm && !fight.alarm) { host.sound(880, .16, 'square', .06); host.sound(660, .34, 'square', .06); }
   fight.alarm = alarm;
-  if (alarm || !(fight.occupied[3] || fight.occupied[4] || fight.occupied[5])) fight.rivalShown = M[1].progress;
+  if (alarm || !fight.rivalOnSpot) fight.rivalShown = M[1].progress;
   return (fight.state as string) === 'done';
 }
 
@@ -553,9 +591,12 @@ function zoneLooks(fight: ArenaFight): void {
   for (const z of fight.course.layout.zones) {
     if (fight.broken.has(z.id)) continue;
     const label = fight.course.labels.get(z.id);
-    if (fight.warn.has(z.id)) {
+    if (fight.state === 'setup' && fight.setup!.zone === z.id) {
       fight.course.setLook(z.id, 'warn', fight.clock * 14);
-      if (label) { label.sprite.visible = true; label.set(z.name, 'BREAKS IN ' + Math.max(1, Math.ceil(z.breaksAt - t)), '#ff9a4a'); }
+      if (label) { label.sprite.visible = true; label.set(z.name, 'BREAKS FIRST', '#ff9a4a'); }
+    } else if (fight.warn.has(z.id)) {
+      fight.course.setLook(z.id, 'warn', fight.clock * 14);
+      if (label) { label.sprite.visible = true; label.set(z.name, 'BREAKS IN ' + Math.max(1, Math.ceil(fight.breaks[z.id] - t)), '#ff9a4a'); }
     } else {
       // No signs on quiet zones: the star is the only thing asking to be looked at.
       fight.course.setLook(z.id, next && next.id === z.id && fight.state !== 'sudden' && !fight.dummy ? 'next' : 'idle', 0);
@@ -613,12 +654,15 @@ function firePulse(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   fx.t = 0; fx.charge = false;
   host.sound(who === 0 ? 180 : 150, .16, 'sawtooth', .05);
   const victim = who === 0 ? fight.rival : fight.player;
+  popEcho(fight, host, who === 0 ? 1 : 0, from, yaw);
   if (!victim.alive) return;
   const dx = to.x - from.x, dz = to.z - from.z, d = Math.hypot(dx, dz), dy = to.y - from.y;
   if (Math.abs(dy) > PULSE.height || d > PULSE.range) return;
   fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
   const facing = d > 0.01 ? (dx * fwd.x + dz * fwd.z) / d : 1;
+  // An echo in the way pops, whoever is behind it. A wall stops the pulse.
   if (d > PULSE.close && facing < PULSE.cone) return;
+  if (walled(fight, from.x, from.z, to.x, to.z)) { host.sound(260, .1, 'square', .05); return; }
   if (d > 0.2) dir.set(dx / d, 0, dz / d); else dir.copy(fwd);
   // Closer is stronger: full push inside 2 m, 70% at the edge of the range.
   const k = 1 - 0.3 * Math.max(0, (d - 2) / (PULSE.range - 2));
@@ -675,6 +719,135 @@ function contactHits(fight: ArenaFight, host: ArenaHost, playerDash: number): vo
       applyHit(fight, host, 0, dir, TACKLE.push, TACKLE.lift, 'SLIDE-TACKLE');
       bv.x *= 0.6; bv.z *= 0.6;
     }
+  }
+}
+
+const GEAR_CARDS = GEAR_KINDS.map(k => GEAR_TEXT[k]);
+const ZONE_CARDS = [{ name: 'LANDING', line: 'The big deck' }, { name: 'NORTH TERRACE', line: "The rival's side" }, { name: 'SOUTH TERRACE', line: 'Your side' }, { name: 'SPIRE', line: 'The high tower' }];
+const pickOf = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(Math.random() * list.length))];
+
+/** The setup: the winner of the run picks gear, then the first zone to break. Out of time, it is picked for them. */
+function setupTick(fight: ArenaFight, host: ArenaHost): void {
+  const U = fight.setup!, [p, r] = fight.gear, digit = host.digitPressed?.() ?? 0;
+  if (U.doneAt >= 0) {
+    if (fight.clock - U.doneAt >= SETUP.reveal) { fight.state = 'countdown'; fight.clock = 0; }
+    return;
+  }
+  const late = fight.clock >= U.limit, me = U.winner === 0;
+  const tone = (f: number) => host.sound(f, .14, 'triangle', .07);
+  if (U.gear === null) {
+    if (me ? digit > 0 || late : fight.clock >= SETUP.rivalGear) { U.gear = me && digit > 0 ? GEAR_KINDS[digit - 1] : pickOf(GEAR_KINDS); tone(me ? 660 : 330); }
+    if (!late || U.gear === null) return;
+  }
+  if (U.zone === null) {
+    if (me ? digit > 0 || late : fight.clock >= SETUP.rivalZone) { U.zone = me && digit > 0 ? BREAK_CHOICES[digit - 1] : pickOf(BREAK_CHOICES); tone(me ? 880 : 262); }
+    if (U.zone === null) return;
+  }
+  fight.breaks = breakTimes(U.zone);
+  const first = me ? p : r, second = me ? r : p;
+  first.kind = U.gear; first.cd = 0; first.recharge = GEAR.fast;
+  // The reward for winning the run: their pick, ready now, and it recharges twice as fast.
+  second.kind = leftover(U.gear, Math.random); second.cd = second.recharge = GEAR.slow;
+  if (fight.missions) { fight.missions[U.winner].progress = U.head; fight.rivalShown = fight.missions[1].progress; }
+  U.doneAt = fight.clock;
+}
+
+function walled(fight: ArenaFight, ax: number, az: number, bx: number, bz: number): boolean {
+  for (const g of fight.gear) if (g.kind === 'wall' && g.life > 0 && crossesBox(g.box, ax, az, bx, bz)) return true;
+  return false;
+}
+function dropWall(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
+  const b = fight.gear[who].box;
+  for (const list of [host.colliders, fight.botColliders]) { const i = list.indexOf(b); if (i >= 0) list.splice(i, 1); }
+}
+/** The rival (or the checker's player) takes fighter `who`'s echo for them. */
+function fooledBy(fight: ArenaFight, who: 0 | 1): boolean { const g = fight.gear[who]; return g.kind === 'echo' && g.life > 0 && g.fooled; }
+
+function popEcho(fight: ArenaFight, host: ArenaHost, owner: 0 | 1, from: THREE.Vector3, yaw: number): void {
+  const g = fight.gear[owner];
+  if (g.kind !== 'echo' || g.life <= 0) return;
+  const dx = g.x - from.x, dz = g.z - from.z, d = Math.hypot(dx, dz);
+  if (d > PULSE.range || Math.abs(g.y + EYE - from.y) > PULSE.height || (d > PULSE.close && (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / d < PULSE.cone)) return;
+  g.life = 0;
+  host.sound(980, .1, 'square', .05); host.sound(490, .2, 'square', .04);
+  if (owner === 1) { fight.banner = 'IT WAS AN ECHO'; fight.bannerTime = 0.8; }
+}
+
+/** Use fighter `who`'s gear, if it is charged and there is room for it. */
+function useGear(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
+  const g = fight.gear[who], L = fight.course.layout;
+  if (!g.kind) return;
+  if (g.cd > 0 || (fight.state !== 'fight' && fight.state !== 'sudden')) { if (who === 0) host.sound(140, .08, 'square', .03); return; }
+  const at = who === 0 ? host.position : fight.bot.body.position, yaw = who === 0 ? host.getYaw() : fight.bot.body.yaw, feet = at.y - EYE;
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const no = () => { if (who === 0) host.sound(140, .08, 'square', .03); };
+  if (g.kind === 'echo') { if (g.filled < GEAR.echo.rate) { no(); return; } startEcho(g); g.fooled = Math.random() < GEAR.echo.fooled; g.life = GEAR.echo.life; }
+  else {
+    const ahead = g.kind === 'pad' ? GEAR.pad.ahead : g.kind === 'wall' ? GEAR.wall.ahead : 0;
+    let x = at.x + fx * ahead, z = at.z + fz * ahead;
+    // On a deck, near the user's own height (a ramp would leave it hanging in the air).
+    let deck = zoneAt(L, x, z, fight.broken);
+    if (!deck && g.kind !== 'glitch') { x = at.x; z = at.z; deck = g.kind === 'pad' ? zoneAt(L, x, z, fight.broken) : null; }
+    if (!deck || Math.abs(feet - deck.top) > 3) { no(); return; }
+    g.x = x; g.y = deck.top; g.z = z; g.dx = fx; g.dz = fz;
+    if (g.kind === 'pad') { g.life = GEAR.pad.life; g.again[0] = g.again[1] = 0; g.again[who] = 0.6; g.noticed = Math.random() < (who === 0 ? fight.bot.profile.dodge : 0.4); }
+    else if (g.kind === 'glitch') g.life = GEAR.glitch.life;
+    else {
+      // Boxes line up with the axes, so the wall takes the nearer one.
+      const W = GEAR.wall, alongX = Math.abs(fz) >= Math.abs(fx);
+      if (alongX) { g.x = at.x; g.z = at.z + Math.sign(fz) * W.ahead; } else { g.z = at.z; g.x = at.x + Math.sign(fx) * W.ahead; }
+      const hx = alongX ? W.half : W.thick, hz = alongX ? W.thick : W.half, o = who === 0 ? fight.bot.body.position : host.position;
+      g.box.min.set(g.x - hx, deck.top, g.z - hz); g.box.max.set(g.x + hx, deck.top + W.height, g.z + hz);
+      // The other fighter standing right there is moved to the far side, never caught inside.
+      if (Math.abs(o.x - g.x) < hx + 0.45 && Math.abs(o.z - g.z) < hz + 0.45 && o.y - EYE < deck.top + W.height && o.y > deck.top) { if (alongX) o.z = g.z + Math.sign(fz) * (hz + 0.5); else o.x = g.x + Math.sign(fx) * (hx + 0.5); }
+      host.colliders.push(g.box); fight.botColliders.push(g.box);
+      g.life = W.life;
+    }
+  }
+  g.cd = fight.dummy ? 2 : g.recharge;
+  // The echo is a secret: only its owner hears it go out.
+  if (who === 0 || g.kind !== 'echo') { const v = who === 0 ? 1 : 0.7; host.sound(392, .1, 'triangle', .07 * v); host.sound(784, .22, 'triangle', .06 * v); }
+}
+
+/** Both fighters' gear, one tick: recharge, expiry, pads, echoes, and who can see whom. */
+function gearTick(fight: ArenaFight, host: ArenaHost, dt: number): void {
+  const digit = host.digitPressed?.() ?? 0;
+  if (fight.dummy && !fight.howTo && digit > 0) { const g = fight.gear[0]; if (g.life > 0) { dropWall(fight, host, 0); g.life = 0; } g.kind = GEAR_KINDS[digit - 1]; g.cd = 0; }
+  const b = fight.bot.body, P = host.position;
+  recordTrail(fight.gear[0], P.x, P.y - EYE, P.z, host.getYaw(), fight.player.alive ? dt : 0);
+  recordTrail(fight.gear[1], b.position.x, b.position.y - EYE, b.position.z, b.yaw, fight.rival.alive ? dt : 0);
+  for (const who of [0, 1] as const) {
+    const g = fight.gear[who], pos = who === 0 ? P : b.position, eye = who === 0 ? b.position : P;
+    g.cd = Math.max(0, g.cd - dt);
+    if (g.life > 0) {
+      g.life = Math.max(0, g.life - dt);
+      const deck = g.kind === 'echo' ? null : zoneAt(fight.course.layout, g.x, g.z, fight.broken, 0.5);
+      if (g.kind !== 'echo' && !deck) g.life = 0;
+      if (g.life <= 0 && g.kind === 'wall') dropWall(fight, host, who);
+    }
+    if (g.life > 0 && g.kind === 'echo') { moveEcho(g, dt); if (Math.hypot(g.x - eye.x, g.z - eye.z) < GEAR.echo.pop) g.fooled = false; }
+    if (g.life > 0 && g.kind === 'pad') padTick(fight, host, who, dt);
+    // Seen by the other one?
+    let hidden = false;
+    for (const f of fight.gear) if (f.kind === 'glitch' && f.life > 0 && Math.hypot(pos.x - f.x, pos.z - f.z) < GEAR.glitch.radius && Math.abs(pos.y - EYE - f.y) < 3 && Math.hypot(eye.x - f.x, eye.z - f.z) >= GEAR.glitch.radius && Math.hypot(eye.x - pos.x, eye.z - pos.z) > GEAR.glitch.close) hidden = true;
+    fight.hidden[who] = hidden;
+    if (fooledBy(fight, who)) fight.seen[who].set(g.x, g.y + EYE, g.z); else if (!hidden) fight.seen[who].copy(pos);
+  }
+  const s = fight.sense; s.walls = fight.gear;
+}
+
+/** A pad throws whoever steps on it the way its owner was facing; for the other fighter that is a hit. */
+function padTick(fight: ArenaFight, host: ArenaHost, owner: 0 | 1, dt: number): void {
+  const g = fight.gear[owner], K = GEAR.pad;
+  for (const who of [0, 1] as const) {
+    g.again[who] = Math.max(0, g.again[who] - dt);
+    const f = who === 0 ? fight.player : fight.rival, pos = who === 0 ? host.position : fight.bot.body.position;
+    if (!f.alive || g.again[who] > 0 || Math.hypot(pos.x - g.x, pos.z - g.z) > K.radius || Math.abs(pos.y - EYE - g.y) > 0.6) continue;
+    g.again[who] = K.again;
+    if (who !== owner) { dir.set(g.dx, 0, g.dz); applyHit(fight, host, who, dir, K.push, K.lift, 'BOUNCE PAD'); continue; }
+    const vx = g.dx * K.push, vz = g.dz * K.push, b = fight.bot.body;
+    if (who === 0) host.launch(vx, K.lift, vz); else { b.velocity.set(vx, K.lift, vz); b.grounded = false; b.coyote = 0; b.airJumps = 1; }
+    host.sound(330, .2, 'triangle', .06); host.sound(660, .25, 'triangle', .05);
   }
 }
 
@@ -754,6 +927,7 @@ function knockOff(fight: ArenaFight, host: ArenaHost, who: 0 | 1): void {
   fight.banner = extra ? what + ' · ' + extra : what + (fight.dummy && !fight.howTo ? ' · ' + fight.player.score : ''); fight.bannerTime = 1.6;
   host.note(what + (fight.state === 'fight' ? ' // ' + (extra || 'KNOCK-OFFS ' + fight.player.score + ' – ' + fight.rival.score) : '') + ' // BACK IN ' + RESPAWN + ' S');
   if (who === 1) fight.rivalMesh.visible = false;
+  clearTrail(fight.gear[who]);
   // A steal or a ring out can be the last piece.
   if (fight.missions && !fight.howTo && fight.state === 'fight') { const w = who === 0 ? 1 : 0; if (fight.missions[w].progress >= 1) completeMission(fight, host, w); }
 }
@@ -837,8 +1011,8 @@ function updateFx(fight: ArenaFight, dt: number): void {
     const p = fight.pulseFx[i];
     if (p.t > 0.7) { p.ring.visible = false; continue; }
     p.t += dt;
-    const at = i === 0 ? fight.sense.player : fight.bot.body.position;
-    p.ring.visible = true;
+    const at = i === 0 ? fight.playerPos : fight.bot.body.position;
+    p.ring.visible = !(i && fight.hidden[1]);
     p.ring.position.set(at.x, at.y - 0.7, at.z);
     if (p.charge) { const s = i ? 2.6 - p.t * 3 : 0.4 + p.t * 3; p.ring.scale.set(s, s, s); p.mat.opacity = 0.9; }
     else { const k = Math.min(1, p.t / 0.28), s = 0.6 + (PULSE.range - 0.6) * k; p.ring.scale.set(s, s, 1 + 2 * k); p.mat.opacity = 0.95 * (1 - k); if (k >= 1) p.t = 9; }
@@ -859,8 +1033,10 @@ function syncRivalMesh(fight: ArenaFight, dt: number): void {
   } else m.scale.setScalar(1);
   if (fight.rival.invuln > 0) m.visible = fight.rival.alive && Math.sin(fight.clock * 30) > -0.3;
   else m.visible = fight.rival.alive;
+  if (fight.hidden[1]) m.visible = false;
+  fight.gearMeshes.sync(fight.gear, fight.clock);
   // The name plate fades out up close, where it would fill the view.
-  const near = Math.hypot(b.position.x - fight.sense.player.x, b.position.z - fight.sense.player.z);
+  const near = Math.hypot(b.position.x - fight.playerPos.x, b.position.z - fight.playerPos.z);
   for (const c of m.children) if (c instanceof THREE.Sprite) c.material.opacity = Math.min(1, Math.max(0, (near - 5) / 4));
   fight.rivalBody.scale.y = b.sliding ? 0.6 : 1;
   fight.rivalBody.position.y = b.sliding ? -0.3 : 0;
@@ -877,6 +1053,10 @@ export interface ArenaBarOut {
   alarm: string;
   /** The player's own heat, 0..1: the screen's edges glow with it. */
   heat: number;
+  /** The setup cards: a title, the seconds left ('' = no hurry), and four choices. */
+  setup: { on: boolean; title: string; sub: string; time: string; cards: { name: string; line: string }[]; picked: number; rival: boolean };
+  /** The gear chip (empty name = no gear). */
+  gear: { name: string; cd: number; recharge: number };
 }
 /** The fight's HUD: one panel, one alarm, one short warning, and the centre line for what just happened. */
 export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
@@ -885,13 +1065,24 @@ export function arenaBar(fight: ArenaFight, out: ArenaBarOut): ArenaBarOut {
   out.prompt = live ? fight.prompt : ''; out.promptHot = fight.promptHot;
   out.card = fight.dummy && !h && (fight.state === 'intro' || fight.state === 'countdown');
   out.alarm = fight.state === 'fight' && fight.alarm ? ALARM_LINE : '';
-  const s = out.star;
+  const s = out.star, U = fight.setup, u = out.setup, mine = fight.gear[0];
+  u.on = fight.state === 'setup'; u.sub = '';
+  if (u.on && U) {
+    const zones = U.gear !== null && (U.winner === 0 || fight.clock > (SETUP.rivalGear + SETUP.rivalZone) / 2);
+    u.rival = U.winner === 1; u.cards = zones ? ZONE_CARDS : GEAR_CARDS; u.picked = zones ? (U.zone ? BREAK_CHOICES.indexOf(U.zone) : -1) : U.gear ? GEAR_KINDS.indexOf(U.gear) : -1;
+    u.title = U.doneAt >= 0 ? (U.winner === 0 ? 'RIVAL GETS: ' + GEAR_TEXT[fight.gear[1].kind!].name : 'YOU GET: ' + GEAR_TEXT[mine.kind!].name)
+      : u.rival ? (zones ? 'RIVAL PICKS WHAT BREAKS FIRST' : 'RIVAL WON THE RUN: THEY PICK FIRST') : zones ? 'WHAT BREAKS FIRST?' : 'PICK YOUR GEAR';
+    if (U.doneAt >= 0 && U.head > 0) u.sub = (u.rival ? 'THEIR' : 'YOUR') + ' HEAD START: ' + Math.round(U.head * 100) + '%';
+    u.time = u.rival || U.doneAt >= 0 || !isFinite(U.limit) ? '' : String(Math.max(0, Math.ceil(U.limit - fight.clock)));
+  }
+  out.gear.name = live && mine.kind ? GEAR_TEXT[mine.kind].name : ''; out.gear.cd = mine.cd; out.gear.recharge = mine.recharge;
   s.on = live; s.bar = !!M && fight.state === 'fight'; s.fill = M?.progress ?? 0; s.cue = fight.missionCue;
   s.rival = M && fight.state === 'fight' && !h ? fight.rivalShown : -1;
   out.heat = live && fight.player.alive ? fight.player.heat / HIT.heatMax : 0;
   s.line = h ? HOWTO_LINES[Math.min(h.step, HOWTO_LINES.length - 1)] : fight.dummy ? 'KNOCK THE DUMMY OFF · ' + fight.player.score : fight.state === 'sudden' ? 'TOUCH THE CORE TO WIN' : GOAL_LINE;
   if (fight.state === 'intro') { out.goal = fight.raceLine; return out; }
   if (fight.state === 'ready') { out.goal = GOAL_LINE; out.sub = 'PRESS ANY KEY'; return out; }
+  if (fight.state === 'setup') return out;
   if (fight.state === 'countdown') { out.count = String(Math.max(1, Math.ceil(COUNTDOWN - fight.clock))); out.goal = fight.dummy ? 'KNOCK THE DUMMY OFF' : GOAL_LINE; return out; }
   if (fight.bannerTime > 0 && fight.banner === 'FIGHT') out.count = 'FIGHT';
   else out.goal = fight.bannerTime > 0 ? fight.banner : !fight.player.alive ? 'BACK IN ' + Math.max(0, fight.player.respawn).toFixed(1) : '';

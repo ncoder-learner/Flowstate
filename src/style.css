@@ -461,3 +461,21 @@ body[data-speed-stage="4"] .hud.active .speed-vignette::after{opacity:1}
 .arena-dash kbd{padding:2px 7px;border:1px solid rgba(255,255,255,.5);border-radius:4px;font:800 15px/1 'Barlow Condensed',sans-serif;color:#fff}
 .hud.fight .arena-dash{bottom:34px;left:calc(50% + 14px)}
 .hud.fight .arena-pulse{left:auto;right:calc(50% + 14px)}
+
+/* Phase 4: the setup cards and the gear chip (pulse · dash · gear in one row) */
+.hud.fight .arena-pulse{right:calc(50% + 108px)}
+.hud.fight .arena-dash{left:calc(50% - 92px)}
+.hud.fight .arena-pulse{left:auto}
+.hud.fight .arena-gear{left:calc(50% + 104px);background:linear-gradient(90deg,rgba(63,208,242,.28) var(--fill,100%),rgba(6,14,24,.7) var(--fill,100%))}
+.setup-panel{position:absolute;top:24%;left:50%;transform:translateX(-50%);width:min(94vw,920px);text-align:center;color:#fff;pointer-events:none;font-family:'Barlow Condensed',sans-serif}
+.setup-panel>b{display:block;font-size:44px;font-weight:900;letter-spacing:.05em;text-shadow:0 4px 16px #000}
+.setup-panel>em{display:block;min-height:52px;font-style:normal;font-size:48px;font-weight:900;color:#ffe37a;text-shadow:0 4px 16px #000}
+.setup-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0 8px}
+.setup-card{padding:14px 10px;border:2px solid rgba(63,208,242,.6);border-radius:12px;background:rgba(5,10,18,.86)}
+.setup-card kbd{display:inline-block;margin-bottom:8px;padding:5px 13px;border:1px solid rgba(255,255,255,.6);border-radius:6px;font:900 24px/1 'Barlow Condensed',sans-serif}
+.setup-card strong{display:block;font-size:25px;line-height:1.05;font-weight:900;letter-spacing:.04em}
+.setup-card small{display:block;margin-top:5px;font-size:17px;line-height:1.15;color:#b9d3e0}
+.setup-panel.rival .setup-card{border-color:rgba(255,61,110,.5)}
+.setup-card.picked{border-color:#ffe37a;box-shadow:0 0 26px rgba(255,227,122,.6)}
+.setup-panel.rival .setup-card.picked{border-color:#ff3d6e;box-shadow:0 0 26px rgba(255,61,110,.8)}
+@media(max-width:700px){.setup-cards{grid-template-columns:repeat(2,1fr)}}

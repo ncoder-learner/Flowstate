@@ -24,6 +24,7 @@ import * as THREE from 'three';
 import { FEEL } from '../../config';
 import type { RampSurface } from '../Momentum';
 import { RacerBody, type BotDifficulty, type RacerInput } from '../race/RaceBot';
+import { crossesBox, type GearKind, type GearState } from './Gear';
 import { NODE_RADIUS, onNode, WORK_RADIUS, type MissionView, type ObjectiveNode } from './Missions';
 import { ARENA_DASH, groundAt, rampAt, zoneAt, type ArenaLayout, type ArenaRamp, type ArenaZone, type ZoneId } from './ArenaLayout';
 
@@ -100,6 +101,8 @@ export interface ArenaSense {
   /** Sudden death: the core's position, or null. */
   core: { x: number; z: number; top: number } | null;
   pulseReady: boolean;
+  /** The bot's gear if it is charged, and both fighters' gear standing in the arena ([player's, rival's]). */
+  gear?: GearKind | null; walls?: readonly [GearState, GearState];
   /** The bot's own mission and where the player's objectives stand (not which is real), or null. */
   mission: MissionView | null;
 }
@@ -123,6 +126,10 @@ export class ArenaBot {
   frozen = false;
   /** Set when the brain fires a pulse this tick (the fight resolves it). */
   wantPulse = false;
+  /** Set when the brain uses its gear this tick. */
+  wantGear = false;
+  /** Which of `sense.walls` is its own. */
+  side: 0 | 1 = 1;
   private accumulator = 0;
   private decide = 0;
   /** The value `decide` was last set to: equal only on a decision tick. */
@@ -332,7 +339,7 @@ export class ArenaBot {
   private think(sense: ArenaSense): void {
     const b = this.body, input = this.input, p = b.position, P = this.profile;
     input.jumpPress = false; input.slidePress = false; input.dash = false; input.forward = false; input.slideHeld = false;
-    this.wantPulse = false;
+    this.wantPulse = false; this.wantGear = false;
     if (this.stun > 0 || this.frozen) return;
     const feet = p.y - EYE, speed = Math.hypot(b.velocity.x, b.velocity.z);
     this.modeTime += DT;
@@ -387,6 +394,7 @@ export class ArenaBot {
       }
       if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && this.reach(sense, P.charge ?? 0.12) < P.pulseRange && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.55 && this.rand() < P.pulseChance)
         this.pulseDelay = P.charge ? 0 : P.reaction * 0.5;
+      if (sense.gear && sense.playerAlive && !sense.core && b.grounded) this.wantGear = this.gearMoment(sense.gear, dist, Math.abs(this.yawErr(sense.player.x, sense.player.z)), dy);
       // A sloppy fighter throws pulses from too far out and wastes the cooldown.
       else if (sense.playerAlive && sense.pulseReady && this.pulseDelay < 0 && dist > P.pulseRange + 0.5 && dist < P.pulseRange + 3.5 && this.rand() < P.sloppy * 0.5)
         this.pulseDelay = 0.05;
@@ -396,7 +404,7 @@ export class ArenaBot {
       if (sense.pulseReady && sense.playerAlive && dist < 4 && Math.abs(dy) < 2.2 && Math.abs(this.yawErr(sense.player.x, sense.player.z)) < 0.6) { this.wantPulse = true; this.comboTime = 0; this.pulseDelay = -1; }
     }
     if (this.pulseDelay >= 0) { this.pulseDelay -= DT; if (this.pulseDelay < 0) this.wantPulse = true; }
-    if (P.noPulse) this.wantPulse = false;
+    if (P.noPulse || (this.wantPulse && this.wallBetween(sense, sense.player.x, sense.player.z))) this.wantPulse = false;
     // Dodge a charging pulse or an incoming dash.
     if (!sense.playerWindup && !sense.playerDashing) this.dodgedWindup = false;
     if ((sense.playerWindup && dist < 5.5 || sense.playerDashing && dist < 8) && !this.dodgedWindup && b.grounded && this.mode !== 'dodge') {
@@ -442,6 +450,22 @@ export class ArenaBot {
     if (!onRamp && !this.ground(gx, gz, sense, -0.5)) {
       const zn = zoneAt(this.layout, p.x, p.z, sense.broken, 0.4);
       if (zn) { gx = Math.min(Math.max(gx, zn.x0 + 2), zn.x1 - 2); gz = Math.min(Math.max(gz, zn.z0 + 2), zn.z1 - 2); }
+    }
+    // Round a wall in the way, and past a pad it has noticed (its own, always).
+    if (sense.walls) for (let i = 0; i < 2; i++) {
+      const g = sense.walls[i];
+      if (g.life <= 0) continue;
+      if (g.kind === 'wall' && crossesBox(g.box, p.x, p.z, gx, gz, 0.5)) {
+        const c = g.box, alongX = c.max.x - c.min.x > c.max.z - c.min.z, half = (alongX ? c.max.x - c.min.x : c.max.z - c.min.z) / 2 + 1.3;
+        const near = Math.sign((alongX ? p.x - g.x : p.z - g.z) || 1);
+        let end = near;
+        for (const e of [near, -near]) if (this.ground(alongX ? g.x + e * half : g.x, alongX ? g.z : g.z + e * half, sense, -0.3)) { end = e; break; }
+        if (alongX) { gx = g.x + end * half; gz = Math.abs(p.x - gx) < 1 ? g.z + Math.sign(gz - p.z) * 1.5 : p.z + Math.sign(gz - p.z) * 0.2; } else { gz = g.z + end * half; gx = Math.abs(p.z - gz) < 1 ? g.x + Math.sign(gx - p.x) * 1.5 : p.x + Math.sign(gx - p.x) * 0.2; }
+        run = true;
+      } else if (g.kind === 'pad' && (i === this.side || g.noticed)) {
+        const dx = gx - p.x, dz = gz - p.z, len = Math.hypot(dx, dz), ux = dx / Math.max(len, 0.1), uz = dz / Math.max(len, 0.1), along = (g.x - p.x) * ux + (g.z - p.z) * uz, off = (g.x - p.x) * -uz + (g.z - p.z) * ux;
+        if (along > 0 && along < Math.min(len, 7) && Math.abs(off) < 2) { const s = off > 0 ? -2.6 : 2.6, x = g.x - uz * s, z = g.z + ux * s; if (this.ground(x, z, sense, -0.3)) { gx = x; gz = z; run = true; } }
+      }
     }
     this.goal.set(gx, 0, gz);
 
@@ -503,6 +527,21 @@ export class ArenaBot {
     }
   }
 
+  private wallBetween(sense: ArenaSense, x: number, z: number): boolean {
+    const p = this.body.position;
+    return !!sense.walls && sense.walls.some(g => g.kind === 'wall' && g.life > 0 && crossesBox(g.box, p.x, p.z, x, z));
+  }
+  /** Is this a good moment for its gear? (Decided every reaction time, like everything else.) */
+  private gearMoment(gear: GearKind, dist: number, facing: number, dy: number): boolean {
+    switch (gear) {
+      // In the path of a player who is close and in front.
+      case 'pad': return dist > 3.4 && dist < 8 && facing < 0.4 && Math.abs(dy) < 1.5 && this.rand() < 0.4;
+      // On its spot with the player on the way.
+      case 'wall': return this.holding && dist > 4.5 && dist < 14 && facing < 0.6 && this.rand() < 0.5;
+      case 'glitch': return this.holding && dist > 5 && this.rand() < 0.5;
+      case 'echo': return dist > 6 && this.rand() < 0.3;
+    }
+  }
   /** How far off the player will be when a pulse started now goes off. */
   private reach(sense: ArenaSense, charge: number): number {
     const p = this.body.position, v = this.body.velocity;
